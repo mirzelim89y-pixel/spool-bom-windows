@@ -28,8 +28,10 @@ except SystemExit as e:
     messagebox.showerror("Kitabxana yoxdur", str(e))
     raise
 
+import spool_register as reg
+
 APP_NAME = "SPOOL BOM"
-VERSION = "2.0"
+VERSION = "2.1"
 
 # ---------------------------------------------------------------- reng paleti
 BG = ("#EEF2F7", "#0A1424")
@@ -185,13 +187,13 @@ class App(ctk.CTk):
         self._build_sidebar()
         self.pages = {}
         for name, builder in (("analiz", self._page_analiz), ("netice", self._page_results),
-                              ("spool", self._page_spools), ("xeb", self._page_warnings)):
+                              ("spool", self._page_spools), ("reg", self._page_register), ("xeb", self._page_warnings)):
             f = ctk.CTkFrame(self, fg_color="transparent")
             f.grid(row=0, column=1, sticky="nsew", padx=18, pady=16)
             f.grid_columnconfigure(0, weight=1)
             builder(f)
             self.pages[name] = f
-        tag_tables([self.t_bom, self.t_spool, self.t_warn])
+        tag_tables([self.t_bom, self.t_spool, self.t_warn, self.t_reg])
         self.show("analiz")
         self.protocol("WM_DELETE_WINDOW", self._close)
         self.after(100, self._poll)
@@ -207,7 +209,7 @@ class App(ctk.CTk):
                      text_color=DIM).pack(anchor="w", padx=20, pady=(0, 22))
         self.nav = {}
         for key, text in (("analiz", "▶  Analiz"), ("netice", "▦  BOM nəticələri"),
-                          ("spool", "☰  Spool-lar"), ("xeb", "⚠  Xəbərdarlıqlar")):
+                          ("spool", "☰  Spool-lar"), ("reg", "▤  Reyestr (Excel)"), ("xeb", "⚠  Xəbərdarlıqlar")):
             b = ctk.CTkButton(side, text=text, anchor="w", height=40, corner_radius=8,
                               fg_color="transparent", text_color=TEXT, hover_color=CARD2,
                               font=ctk.CTkFont("Segoe UI", 14), command=lambda k=key: self.show(k))
@@ -236,7 +238,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode(mode)
         self.cfg["theme"] = mode
         style_tables()
-        tag_tables([self.t_bom, self.t_spool, self.t_warn])
+        tag_tables([self.t_bom, self.t_spool, self.t_warn, self.t_reg])
 
     # ---------------------------------------------------------------- yardimcilar
     def _card(self, parent, title=None):
@@ -566,6 +568,110 @@ class App(ctk.CTk):
         except Exception as e:
             self.q.put(("error", f"{type(e).__name__}: {e}", traceback.format_exc()))
 
+    # ---------------------------------------------------------------- Reyestr sehifesi
+    REG_COLS = [("sp", "Spool", 150, "w"), ("sys", "System", 60, "center"),
+                ("dia", "Boru DIA", 150, "w"), ("sch", "SCH", 130, "w"),
+                ("l1", "Boru 1 (mm)", 100, "e"), ("l2", "Boru 2 (mm)", 100, "e"),
+                ("wt", "Çəki (kg)", 80, "e"), ("cut", "Kəsim", 70, "center"),
+                ("elb", "Dirsək", 70, "center"), ("fl", "Flanş", 70, "center"),
+                ("fl2", "Flanş 2", 70, "center"), ("rem", "Qeyd", 420, "w")]
+
+    def _page_register(self, p):
+        self.reg_src = None
+        self.last_reg_output = None
+        p.grid_rowconfigure(2, weight=1)
+        ctk.CTkLabel(p, text="Spool reyestri (ÜMUMİ formatı, 48 sütun)",
+                     font=ctk.CTkFont("Segoe UI", 20, "bold"), text_color=TEXT
+                     ).grid(row=0, column=0, sticky="w", pady=(0, 10))
+        c1 = self._card(p, "Mənbə və çıxış")
+        c1.grid(row=1, column=0, sticky="ew")
+        g = ctk.CTkFrame(c1, fg_color="transparent"); g.pack(fill="x", padx=16, pady=(0, 8))
+        self.reg_rev = tk.StringVar(value="C01")
+        ctk.CTkLabel(g, text="Rev", text_color=DIM).grid(row=0, column=0, sticky="w", pady=4)
+        ctk.CTkEntry(g, textvariable=self.reg_rev, width=90).grid(row=0, column=1, sticky="w", padx=12)
+        self.reg_src_var = tk.StringVar(value="seçilməyib - yeni reyestr yaradılacaq")
+        ctk.CTkLabel(g, text="Mövcud reyestr", text_color=DIM).grid(row=1, column=0, sticky="w", pady=4)
+        ctk.CTkLabel(g, textvariable=self.reg_src_var, text_color=TEXT).grid(row=1, column=1, sticky="w", padx=12)
+        self._btn(g, "Seç...", self.pick_reg_src, width=90).grid(row=1, column=2)
+        self._btn(g, "Təmizlə", self.clear_reg_src, width=90).grid(row=1, column=3, padx=6)
+        r = ctk.CTkFrame(c1, fg_color="transparent"); r.pack(fill="x", padx=16, pady=(4, 14))
+        self.reg_run = self._btn(r, "Reyestr yarat", self.run_register, gold=True, width=170)
+        self.reg_run.pack(side="left")
+        self.reg_status = ctk.CTkLabel(r, text="", text_color=DIM)
+        self.reg_status.pack(side="left", padx=12)
+        self._btn(r, "Excel-i aç", self.open_reg_excel, width=110).pack(side="right")
+        c2 = self._card(p, None)
+        c2.grid(row=2, column=0, sticky="nsew", pady=(12, 0))
+        c2.grid_rowconfigure(0, weight=1); c2.grid_columnconfigure(0, weight=1)
+        self.t_reg = Table(c2, self.REG_COLS)
+        self.t_reg.grid(row=0, column=0, sticky="nsew", padx=14, pady=14)
+
+    def pick_reg_src(self):
+        f = filedialog.askopenfilename(filetypes=[("Excel", "*.xlsx")])
+        if f:
+            self.reg_src = f
+            self.reg_src_var.set(os.path.basename(f))
+
+    def clear_reg_src(self):
+        self.reg_src = None
+        self.reg_src_var.set("seçilməyib - yeni reyestr yaradılacaq")
+
+    def run_register(self):
+        if self.running:
+            return
+        if not self.pdfs:
+            messagebox.showwarning(APP_NAME, "Əvvəlcə PDF əlavə edin (Analiz səhifəsi).")
+            return
+        out = filedialog.asksaveasfilename(defaultextension=".xlsx", initialfile="Spool_Register.xlsx",
+                                           filetypes=[("Excel", "*.xlsx")])
+        if not out:
+            return
+        self.running = True
+        self.reg_run.configure(state="disabled")
+        self.reg_status.configure(text="Oxunur...")
+        args = (list(self.pdfs), out, self.reg_rev.get().strip() or "C01", self.reg_src)
+        threading.Thread(target=self._register_worker, args=args, daemon=True).start()
+
+    def _register_worker(self, pdfs, out, rev, src):
+        try:
+            warnings, rows_all, spools_all = [], [], {}
+            for pdf in pdfs:
+                rows, spools = core.parse_pdf_parallel(pdf, warnings)
+                rows_all += rows
+                spools_all.update(spools)
+            reg_rows = reg.build_rows(rows_all, spools_all, {"rev": rev})
+            info = reg.write_excel(out, reg_rows, source_register=src)
+            self.q.put(("reg_done", out, reg_rows, info, warnings))
+        except Exception as e:
+            self.q.put(("reg_error", str(e), traceback.format_exc()))
+
+    def _reg_finish(self, out, reg_rows, info, warnings):
+        self.running = False
+        self.reg_run.configure(state="normal")
+        self.last_reg_output = out
+        vals = []
+        for row in reg_rows:
+            g = lambda h: row[reg.COL[h]]
+            vals.append(((g("SPOOL NOM"), g("System"), g("Pipe (DIA)") or "", g("Pipe (SCH)") or "",
+                          g("Pipe length,\n mm") or "", g("Pipe length 2,\n mm") or "",
+                          g("WEIGHT") or "", g("Cutting quantity"), g("Elbow qua"),
+                          g("flange qua"), g("flange qua 2"), g("REMARKS") or ""), None))
+        self.t_reg.set_rows(vals)
+        txt = f"Hazırdır: {info['added']} yeni, {info['updated']} yenilənib"
+        if warnings:
+            txt += f"  |  ⚠ {len(warnings)} xəbərdarlıq (Analiz səhifəsində yoxlayın)"
+        self.reg_status.configure(text=txt)
+
+    def _reg_fail(self, msg, tb):
+        self.running = False
+        self.reg_run.configure(state="normal")
+        self.reg_status.configure(text="XƏTA")
+        messagebox.showerror(APP_NAME, msg + "\n\n" + tb[-900:])
+
+    def open_reg_excel(self):
+        if self.last_reg_output and os.path.isfile(self.last_reg_output):
+            open_path(self.last_reg_output)
+
     def _poll(self):
         try:
             while True:
@@ -578,6 +684,10 @@ class App(ctk.CTk):
                     self._finish(*m[1:])
                 elif k == "cancel":
                     self._end(); self.status.configure(text="Dayandırıldı")
+                elif k == "reg_done":
+                    self._reg_finish(*m[1:])
+                elif k == "reg_error":
+                    self._reg_fail(m[1], m[2])
                 elif k == "error":
                     self._end(); self.progress.set(0)
                     self.status.configure(text="XƏTA: " + m[1])

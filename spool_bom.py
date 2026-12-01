@@ -266,14 +266,15 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                 rowl = sorted([w for w in band if abs(w['top'] - top) < 5 and w['x0'] < xqty - 10
                                and w['x0'] > xn['x1'] + 4], key=lambda w: w['x0'])
                 sizex1 = max([w['x1'] for w in rowl if w['text'] == 'mm'] or [xsize + 30])
-                qw = sorted([w for w in band if w['x0'] >= xqty - 10 and abs(w['top'] - top) < 5],
+                qw = sorted([w for w in band if w['x0'] >= xqty - 10 and abs(w['top'] - top) < 5
+                            and re.fullmatch(r'\d+', w['text'])],
                             key=lambda w: w['x0'])
                 qty = qw[0]['text'] if qw else None
                 tot = qw[1]['text'] if len(qw) > 1 else None
-                dw = [w for w in band if w['x0'] > sizex1 + 1 and w['x0'] < xqty - 5
+                dw = [w for w in band if w['x0'] > sizex1 - 4 and w['x0'] < xqty - 5
                       and top - 12 < w['top'] < top + 22]
                 dw = [w for w in dw if not (abs(w['top'] - top) < 5 and re.fullmatch(r'\d+', w['text'])
-                                            and w['x1'] <= sizex1 + 1)]
+                                            and w['x1'] <= sizex1)]
                 desc = ' '.join(' '.join(x['text'] for x in sorted(l[1], key=lambda w: w['x0']))
                                 for l in cluster(dw))
                 if not (qty and qty.isdigit() and desc.strip()):
