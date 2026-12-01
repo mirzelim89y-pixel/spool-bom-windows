@@ -629,7 +629,8 @@ class App(ctk.CTk):
         self.running = True
         self.reg_run.configure(state="disabled")
         self.reg_status.configure(text="Oxunur...")
-        args = (list(self.pdfs), out, self.reg_rev.get().strip() or "C01", self.reg_src)
+        paths = [x[0] if isinstance(x, (tuple, list)) else x for x in self.pdfs]
+        args = (paths, out, self.reg_rev.get().strip() or "C01", self.reg_src)
         threading.Thread(target=self._register_worker, args=args, daemon=True).start()
 
     def _register_worker(self, pdfs, out, rev, src):
