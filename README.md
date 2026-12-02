@@ -1,4 +1,7 @@
-# MIRNEX SPOOL BOM (Windows) v2.2-dev
+# MIRNEX (Windows) v2.2-dev
+
+**Proqramın yaradıcısı və müəllifi:** Mirzəliyev Mirzəli  
+**Xüsusi təşəkkürlər:** Elşad Əsədov
 
 Spool sketch PDF-lərindən (Part List + Cut List) sifariş BOM-u (Excel, bütün uzunluqlar mm) hazırlayır.
 
@@ -25,7 +28,7 @@ Sketch-dən oxunmayan sahələr boş qalır: Fab Dia INCH, tarixlər, qaynaqçı
 Düzəliş (v2.1): Part List-də bəzi sətirlərdə təsvir ölçü sütununa çox yaxın başladığı üçün boru sətri buraxılırdı, həmçinin "SCH 80," kimi mətn miqdar kimi oxunurdu. Hər ikisi düzəldildi.
 
 ## .exe yaratmaq
-`build_exe.bat` → testlərdən sonra nəticə: `dist\SpoolBOM\SpoolBOM.exe` (bütöv qovluğu saxlayın).
+`build_exe.bat` → testlərdən sonra nəticə: `dist\MIRNEX\MIRNEX.exe` (bütöv qovluğu saxlayın).
 
 ## Fayllar
 - `app.py` – interfeys (CustomTkinter)

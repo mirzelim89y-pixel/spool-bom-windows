@@ -1,10 +1,10 @@
-name: Build Windows EXE
+name: Build MIRNEX Windows EXE
 on:
   workflow_dispatch:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: [main, 'mirnex/system-estimator']
 jobs:
   build:
     runs-on: windows-latest
@@ -19,14 +19,14 @@ jobs:
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
       - name: Build folder version
-        run: pyinstaller --noconfirm --onedir --windowed --name SpoolBOM --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
+        run: pyinstaller --noconfirm --onedir --windowed --name MIRNEX --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
       - name: Build debug version
-        run: pyinstaller --noconfirm --onefile --console --name SpoolBOM-debug --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
+        run: pyinstaller --noconfirm --onefile --console --name MIRNEX-debug --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
       - uses: actions/upload-artifact@v4
         with:
-          name: SpoolBOM-folder
-          path: dist/SpoolBOM
+          name: MIRNEX-folder
+          path: dist/MIRNEX
       - uses: actions/upload-artifact@v4
         with:
-          name: SpoolBOM-debug
-          path: dist/SpoolBOM-debug.exe
+          name: MIRNEX-debug
+          path: dist/MIRNEX-debug.exe

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""SPOOL BOM - Windows proqrami (CustomTkinter). Esas mentiq spool_bom.py-dedir."""
+"""MIRNEX - Windows mühəndislik və material analizi proqramı."""
 import csv
 import json
 import multiprocessing
@@ -30,8 +30,10 @@ except SystemExit as e:
 
 import spool_register as reg
 
-APP_NAME = "MIRNEX SPOOL BOM"
+APP_NAME = "MIRNEX"
 VERSION = "2.2-dev"
+APP_AUTHOR = "Mirzəliyev Mirzəli"
+SPECIAL_THANKS = "Elşad Əsədov"
 
 # ---------------------------------------------------------------- reng paleti
 BG = ("#EEF2F7", "#0A1424")
@@ -168,7 +170,7 @@ class App(ctk.CTk):
         ctk.set_appearance_mode(self.cfg.get("theme", "Dark"))
         ctk.set_default_color_theme("blue")
         super().__init__()
-        self.title(f"{APP_NAME} - Engineering Material Analyzer")
+        self.title(APP_NAME)
         self.geometry("1180x760")
         self.minsize(1000, 640)
         self.configure(fg_color=BG)
@@ -187,7 +189,8 @@ class App(ctk.CTk):
         self._build_sidebar()
         self.pages = {}
         for name, builder in (("analiz", self._page_analiz), ("netice", self._page_results),
-                              ("spool", self._page_spools), ("reg", self._page_register), ("xeb", self._page_warnings)):
+                              ("spool", self._page_spools), ("reg", self._page_register), ("xeb", self._page_warnings),
+                              ("about", self._page_about)):
             f = ctk.CTkFrame(self, fg_color="transparent")
             f.grid(row=0, column=1, sticky="nsew", padx=18, pady=16)
             f.grid_columnconfigure(0, weight=1)
@@ -203,9 +206,9 @@ class App(ctk.CTk):
         side = ctk.CTkFrame(self, width=210, corner_radius=0, fg_color=SIDE)
         side.grid(row=0, column=0, sticky="nsw")
         side.grid_propagate(False)
-        ctk.CTkLabel(side, text="MIRNEX", font=ctk.CTkFont("Segoe UI", 24, "bold"),
+        ctk.CTkLabel(side, text=APP_NAME, font=ctk.CTkFont("Segoe UI", 24, "bold"),
                      text_color=GOLD).pack(anchor="w", padx=20, pady=(24, 0))
-        ctk.CTkLabel(side, text="SPOOL BOM · Material Analyzer", font=ctk.CTkFont("Segoe UI", 12),
+        ctk.CTkLabel(side, text="Engineering & Automation", font=ctk.CTkFont("Segoe UI", 12),
                      text_color=DIM).pack(anchor="w", padx=20, pady=(0, 22))
         self.nav = {}
         for key, text in (("analiz", "▶  Analiz"), ("netice", "▦  BOM nəticələri"),
@@ -218,6 +221,11 @@ class App(ctk.CTk):
         ctk.CTkButton(side, text="System Estimator", anchor="w", height=40,
                       fg_color="transparent", text_color=TEXT, hover_color=CARD2,
                       command=self._open_system_estimator).pack(fill="x", padx=12, pady=2)
+        about = ctk.CTkButton(side, text="ⓘ  Proqram haqqında", anchor="w", height=40, corner_radius=8,
+                              fg_color="transparent", text_color=TEXT, hover_color=CARD2,
+                              font=ctk.CTkFont("Segoe UI", 14), command=lambda: self.show("about"))
+        about.pack(fill="x", padx=12, pady=2)
+        self.nav["about"] = about
         ctk.CTkLabel(side, text="Görünüş", text_color=DIM, font=ctk.CTkFont("Segoe UI", 11)
                      ).pack(side="bottom", anchor="w", padx=20, pady=(0, 4))
         self.theme_var = tk.StringVar(value="Tünd" if self.cfg.get("theme", "Dark") == "Dark" else "Açıq")
@@ -228,6 +236,33 @@ class App(ctk.CTk):
                                ).pack(side="bottom", fill="x", padx=14, pady=(0, 6))
         self.theme_seg = None
         ctk.CTkLabel(side, text=f"v{VERSION}", text_color=DIM).pack(side="bottom", pady=(0, 16))
+
+    def _page_about(self, p):
+        """Application identity and credits; keep the main engineering modules separate."""
+        ctk.CTkLabel(p, text="Proqram haqqında", font=ctk.CTkFont("Segoe UI", 20, "bold"),
+                     text_color=TEXT).grid(row=0, column=0, sticky="w", pady=(0, 14))
+        identity = self._card(p)
+        identity.grid(row=1, column=0, sticky="ew")
+        ctk.CTkLabel(identity, text=APP_NAME, font=ctk.CTkFont("Segoe UI", 38, "bold"),
+                     text_color=GOLD).pack(anchor="w", padx=24, pady=(20, 0))
+        ctk.CTkLabel(identity, text="ENGINEERING & AUTOMATION", font=ctk.CTkFont("Segoe UI", 13),
+                     text_color=DIM).pack(anchor="w", padx=24, pady=(0, 8))
+        ctk.CTkLabel(identity, text=f"Versiya: {VERSION}  •  Windows",
+                     font=ctk.CTkFont("Segoe UI", 12), text_color=DIM
+                     ).pack(anchor="w", padx=24)
+        ctk.CTkLabel(identity, text="Boru sistemlərinin material analizi, BOM, spool reyestri və ilkin material hesablamaları.",
+                     font=ctk.CTkFont("Segoe UI", 13), text_color=TEXT, wraplength=570,
+                     justify="left").pack(anchor="w", padx=24, pady=(12, 20))
+        for row, heading, person in (
+            (2, "Proqramın yaradıcısı və müəllifi", APP_AUTHOR),
+            (3, "Xüsusi təşəkkürlər", SPECIAL_THANKS),
+        ):
+            credit = self._card(p)
+            credit.grid(row=row, column=0, sticky="ew", pady=(12, 0))
+            ctk.CTkLabel(credit, text=heading, text_color=DIM,
+                         font=ctk.CTkFont("Segoe UI", 13)).pack(anchor="w", padx=24, pady=(14, 2))
+            ctk.CTkLabel(credit, text=person, text_color=TEXT,
+                         font=ctk.CTkFont("Segoe UI", 22, "bold")).pack(anchor="w", padx=24, pady=(0, 16))
 
     def _open_system_estimator(self):
         from system_estimator import open_estimator
