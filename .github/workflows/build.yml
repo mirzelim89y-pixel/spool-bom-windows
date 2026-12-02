@@ -5,6 +5,8 @@ on:
     branches: [main]
   push:
     branches: [main, 'mirnex/system-estimator']
+permissions:
+  contents: read
 jobs:
   build:
     runs-on: windows-latest
@@ -38,3 +40,62 @@ jobs:
         with:
           name: MIRNEX-debug
           path: dist/MIRNEX-debug.exe
+  publish-beta:
+    name: Publish tested Windows beta
+    needs: build
+    if: github.ref == 'refs/heads/mirnex/system-estimator' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download successful Windows build
+        uses: actions/download-artifact@v4
+        with:
+          name: MIRNEX-folder
+          path: package/MIRNEX
+      - name: Verify and package Windows application
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s package/MIRNEX/MIRNEX.exe
+          test -d package/MIRNEX/_internal
+          test -s package/MIRNEX/_internal/ocr/tesseract.exe
+          test -s package/MIRNEX/_internal/ocr/tessdata/eng.traineddata
+          (cd package && python3 -m zipfile -c ../MIRNEX-Windows.zip MIRNEX)
+          python3 -m zipfile -t MIRNEX-Windows.zip
+          sha256sum MIRNEX-Windows.zip > MIRNEX-Windows.zip.sha256
+      - name: Publish complete beta release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          tag="v2.2-beta.${GITHUB_RUN_NUMBER}"
+          title="MIRNEX v2.2 Beta ${GITHUB_RUN_NUMBER}"
+          cat > release-notes.md <<'EOF'
+          **Windows beta / Sınaq versiyası**
+
+          Download MIRNEX-Windows.zip, extract the complete folder, and run MIRNEX.exe.
+          Python and a separate OCR installation are not required.
+
+          Includes Spool BOM, universal Spool Register, Fabrication Dia INCH,
+          and System Estimator with local OCR. System lengths are preliminary
+          scenarios, not procurement or fabrication quantities. Verify OCR,
+          routing, weld data and results against actual project drawings.
+
+          Automated build and regression tests passed. Real-drawing and Windows
+          interactive validation is still required. This is not a stable release.
+          EOF
+          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
+            if [ "$draft" = "false" ]; then
+              echo "Versioned release already published: $tag"
+              exit 0
+            fi
+          else
+            gh release create "$tag" --target "$GITHUB_SHA" --title "$title" --notes-file release-notes.md --prerelease --draft
+          fi
+          gh release upload "$tag" MIRNEX-Windows.zip MIRNEX-Windows.zip.sha256 --clobber
+          gh release edit "$tag" --draft=false --prerelease
+          gh release view "$tag" --json url,isDraft,isPrerelease,assets
