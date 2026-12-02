@@ -66,13 +66,16 @@ def image_for(page, width=4800, rotation=0):
     return ImageOps.autocontrast(image)
 
 
-def ocr_words(image, exe, mode=11):
+def ocr_words(image, exe, mode=11, whitelist=None, line_records=None):
     if not exe:
         return "", []
     with tempfile.TemporaryDirectory(prefix="mirnex-ocr-") as folder:
         path = Path(folder) / "page.png"
         image.save(path)
-        command = [exe, str(path), "stdout", "-l", "eng", "--psm", str(mode), "tsv"]
+        command = [exe, str(path), "stdout", "-l", "eng", "--psm", str(mode)]
+        if whitelist:
+            command += ["-c", "tessedit_char_whitelist=" + whitelist]
+        command.append("tsv")
         env = dict(os.environ)
         env["OMP_THREAD_LIMIT"] = "2"
         data = Path(exe).parent / "tessdata"
@@ -96,8 +99,15 @@ def ocr_words(image, exe, mode=11):
         if confidence < 20:
             continue
         rows.append((text, x, y, w, h, confidence))
-        lines[tuple(r.get(k) for k in ("block_num", "par_num", "line_num"))].append(text)
-    return "\n".join(" ".join(words) for words in lines.values()), rows
+        lines[tuple(r.get(k) for k in ("block_num", "par_num", "line_num"))].append((text, x, y, w, h))
+    result = []
+    for line in lines.values():
+        text = " ".join(z[0] for z in line)
+        result.append(text)
+        if line_records is not None:
+            line_records.append((text, (min(z[1] for z in line), min(z[2] for z in line),
+                                       max(z[1]+z[3] for z in line), max(z[2]+z[4] for z in line))))
+    return "\n".join(result), rows
 
 
 def ga_dimensions(text, words=()):
@@ -196,9 +206,15 @@ def schedule_rows(text):
     return rows
 
 
+def normalize_label_text(text):
+    text = re.sub(r'(?<=\d)([.,])\s+(?=\d)',r'\1',text)
+    # Whitelisted OCR can join adjacent labels on one line.
+    return re.sub(r'(?<=\d)(?=[A-Z]{1,5}[0-9O]{2,5}\s*[-–—~:=])'," ",text)
+
+
 def tagged_rows(text):
     rows = []
-    text = re.sub(r'(?<=\d)([.,])\s+(?=\d)',r'\1',text)
+    text = normalize_label_text(text)
     for m in TAG_RE.finditer(text):
         size = pair(m[2], m[3])
         if size:
@@ -256,6 +272,90 @@ def schedule_candidates(text):
     return rows if len(set(size for size,mat in rows)) >= 2 else []
 
 
+LABEL_WHITELIST = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.,xX-"
+
+
+def merged_label_line(original, reread):
+    """Replace a first-pass observation only with a complete label reread.
+
+    Never invent a size by choosing a nearby schedule value. Keep the other
+    source text, including deck/frame notes. The final schedule check still
+    applies and both passes remain unverified OCR.
+    """
+    old = normalize_label_text(original)
+    old_hits = list(TAG_RE.finditer(old))
+    new = normalize_label_text(reread)
+    new_hits = [m for m in TAG_RE.finditer(new) if pair(m[2],m[3])]
+    if not old_hits or len(new_hits) != len(old_hits):
+        return original
+    def family(tag):
+        # Compare only the letter prefix; allow OCR's O/zero confusion.
+        return re.match(r'^[A-Z]+?(?=[0-9O]{2,5}$)', tag.upper())
+    old_families = sorted(f.group(0) if f else "" for f in (family(m[1]) for m in old_hits))
+    new_families = sorted(f.group(0) if f else "" for f in (family(m[1]) for m in new_hits))
+    if old_families != new_families:
+        return original
+    return TAG_RE.sub("",old).strip()+" "+" ".join(m.group(0) for m in new_hits)
+
+
+def refine_tag_lines(page, exe, image_size, crop_box, records):
+    """Re-render detected label strips at high resolution and OCR as a batch.
+
+    This avoids thickening faint CAD digits (notably 5/9) and does not rely
+    on vessel names, hard-coded pipe dimensions, or fixed page numbers.
+    Only the upright raster is refined here; other rotations retain the
+    original schedule-validated OCR rather than guessing a crop transform.
+    """
+    if not records:
+        return ""
+    w,h=image_size
+    offx,offy=int(w*crop_box[0]),int(h*crop_box[1])
+    patches=[]
+    output=[t for t,b in records]
+    for index,(text,(x0,y0,x1,y1)) in enumerate(records):
+        if not TAG_RE.search(normalize_label_text(text)):
+            continue
+        if len(patches)>=100:
+            break
+        rect=fitz.Rect(max(0,(x0+offx-4)*page.rect.width/w),
+                       max(0,(y0+offy-4)*page.rect.height/h),
+                       min(page.rect.width,(x1+offx+4)*page.rect.width/w),
+                       min(page.rect.height,(y1+offy+4)*page.rect.height/h))
+        if rect.is_empty or rect.width>page.rect.width*.45 or rect.height>page.rect.height*.08:
+            continue
+        scale=min(10,5000/max(rect.width,rect.height))
+        pix=page.get_pixmap(matrix=fitz.Matrix(scale,scale),clip=rect,
+                            colorspace=fitz.csGRAY,alpha=False)
+        if pix.width<10 or pix.height<8:
+            continue
+        patches.append((index,Image.frombytes("L",(pix.width,pix.height),pix.samples)))
+    for start in range(0,len(patches),25):
+        batch=patches[start:start+25]
+        strip=Image.new("L",(max(im.width for _,im in batch)+30,
+                              sum(im.height+24 for _,im in batch)+20),255)
+        regions=[]
+        y=10
+        for index,im in batch:
+            strip.paste(im,(15,y))
+            regions.append((index,y,y+im.height))
+            y+=im.height+24
+        reread=[]
+        try:
+            ocr_words(strip,exe,6,whitelist=LABEL_WHITELIST,line_records=reread)
+        except (RuntimeError,subprocess.TimeoutExpired,ValueError):
+            continue
+        assigned=defaultdict(list)
+        for text,(_,y0,_,y1) in reread:
+            middle=(y0+y1)/2
+            for index,top,bottom in regions:
+                if top-3<=middle<=bottom+3:
+                    assigned[index].append(text)
+                    break
+        for index,texts in assigned.items():
+            output[index]=merged_label_line(output[index]," ".join(texts))
+    return "\n".join(output)
+
+
 def read_pid_page(page, exe):
     """Try both page orientations; use separate high-resolution schedule/diagram passes."""
     native=page.get_text()
@@ -280,13 +380,17 @@ def read_pid_page(page, exe):
             if rows:
                 return rows,""
         # High-resolution sparse labels; skip typical drawing title block.
-        crop=fraction_crop(oriented,(.035,.035,.80,.76))
-        text,_=ocr_words(darken_thin(crop,250),exe,11)
+        crop_box=(.035,.035,.80,.76)
+        crop=fraction_crop(oriented,crop_box)
+        records=[]
+        text,_=ocr_words(darken_thin(crop,250),exe,11,line_records=records)
         rows=schedule_candidates(text)
         if rows:
             # Prefer structured rows if the table crop also recognises them.
             detailed=schedule_candidates(table_text(oriented,exe))
             return detailed or rows,""
+        if angle==0 and any(TAG_RE.search(normalize_label_text(t)) for t,_ in records):
+            text=refine_tag_lines(page,exe,image.size,crop_box,records) or text
         tags=tagged_rows(text)
         if len(tags)>len(candidates):
             candidates=tags
@@ -297,11 +401,14 @@ def read_pid_page(page, exe):
             break
         # Landscape / portrait fallback also covers unusual title placement.
         if angle==0 and not tags:
-            full,_=ocr_words(oriented,exe,11)
+            full_records=[]
+            full,_=ocr_words(oriented,exe,11,line_records=full_records)
             rows=schedule_candidates(full)
             if rows:
                 detailed=schedule_candidates(table_text(oriented,exe))
                 return detailed or rows,""
+            if any(TAG_RE.search(normalize_label_text(t)) for t,_ in full_records):
+                full=refine_tag_lines(page,exe,image.size,(0,0,1,1),full_records) or full
             if len(tagged_rows(full))>len(candidates):
                 diagram=full
                 candidates=tagged_rows(full)

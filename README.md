@@ -64,3 +64,6 @@ Successful builds on the `mirnex/system-estimator` development branch are automa
 
 ### OCR reliability update
 High-resolution separate GA data-block reading, high-contrast thin-line CAD text, portrait/rotated table recognition, and validation of scanned tag dimensions against recognised schedule pairs. The program does not replace conflicting scanned sizes with guessed sizes. Schedule sizes are shown even when no length can be inferred. Empty results are explicitly reported, not treated as zero quantity. Local-run estimates remain declared planning scenarios, not measured routes.
+
+### Line-label reread
+Detected upright CAD label regions are re-rendered individually at high resolution and read in batches with a restricted OCR alphabet. A complete reread with the same tag-prefix families replaces the first-pass label; otherwise the original observation is retained. Schedule validation still excludes inconsistent sizes. This improves faint-digit recognition without assuming a particular vessel or system. It does not certify tag completeness or physical routing.

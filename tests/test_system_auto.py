@@ -2,7 +2,7 @@ import tempfile
 import unittest
 from pathlib import Path
 import openpyxl
-from system_auto import ga_dimensions, tagged_rows, schedule_rows, frame_range, frame_pitch, estimate_pages, export_auto, schedule_candidates
+from system_auto import ga_dimensions, tagged_rows, schedule_rows, frame_range, frame_pitch, estimate_pages, export_auto, schedule_candidates, merged_label_line
 
 class AutoTests(unittest.TestCase):
     def test_ga(self):
@@ -25,6 +25,18 @@ class AutoTests(unittest.TestCase):
         self.assertEqual(schedule_candidates(text),[((12,1.5),"Copper"),((60.3,3.91),"API 5L Grade B"),((60.3,5.54),"API 5L Grade B")])
         self.assertEqual(tagged_rows("FW001-60,3x3, 91"),[("FW001",(60.3,3.91))])
         self.assertEqual(schedule_candidates("Valve 60x3\nValve 80x4"),[])
+
+    def test_label_reread_preserves_context(self):
+        text = merged_label_line("Deck 30 fr. AB021-73x9,16", "AB021-73x5,16")
+        self.assertIn("30 fr.",text)
+        self.assertEqual(tagged_rows(text),[("AB021",(73,5.16))])
+        self.assertEqual(merged_label_line("AB021-73x9,16","CD021-73x5,16"),"AB021-73x9,16")
+        self.assertEqual(merged_label_line("AB021-73x9,16",""),"AB021-73x9,16")
+        self.assertEqual(tagged_rows(merged_label_line("AB021-73x9,16 AB022-73x9,16",
+                             "AB021-73x5,16AB022-73x5,16")),
+                         [("AB021",(73,5.16)),("AB022",(73,5.16))])
+        self.assertEqual(merged_label_line("AB021-73x9,16 AB022-73x9,16","AB021-73x5,16"),
+                         "AB021-73x9,16 AB022-73x9,16")
 
     def test_labels(self):
         self.assertEqual(tagged_rows("FW001-60,3x3,91\nFW002-60.3x5.54"),
