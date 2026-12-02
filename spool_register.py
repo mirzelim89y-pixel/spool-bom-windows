@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-SPOOL SKETCH -> SPOOL REYESTRI (Excel, 48 sutun)
+SPOOL SKETCH -> SPOOL REYESTRI (Excel, 47 sutun)
 ==================================================
 Spool_bom.parse_pdf nəticəsindən (rows, spools) hər spool üçün reyestr sətri
 hazırlayır. Mövcud ÜMUMİ vərəqinin sütun formatını saxlayır.
@@ -9,6 +9,7 @@ Dəyişən sahələr (Rev, Blasting, Inside/Outside Treat.) parametr kimi verili
 Fab Dia INCH, tarix və istehsal sütunları BOŞ qalır (sketch-dən oxunmur).
 """
 import re
+from safe_io import save_workbook
 import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter as L
@@ -129,7 +130,13 @@ def build_row(n, sp, s, rs, cfg):
     row[COL['TYPE of SPOOLS']] = 'Penetration' if any(r['type'] == 'PENETRATION' for r in rs) else 'Midd.sp.'
 
     # Material: dupleks/paslanmayan flanş varsa qeyd
-    notes = [f"Sketch {s['src']} səh.{s['page']}"]
+    notes = [f"Sketch {s['src']} səh.{s['page']}", 'Material CS qəbul edilib - təsdiqləyin']
+    if len(dns) > 2:
+        notes.append('Əlavə boru ölçüləri (mm): ' + ', '.join(f'{d}: {v}' for d, v in zip(dns[2:], lengths[2:])))
+    if len(fl_keys) > 2:
+        notes.append('Əlavə flanş ölçüləri (ea): ' + ', '.join(f'{d}: {fl_by[d]}' for d in fl_keys[2:]))
+    if any(p['length'] is None for p in pipes):
+        notes.append('REVIEW: boru uzunluğu tam oxunmayıb')
     if any(re.search(r'UNS|S31803|S2550|DUPLEX|STAINLESS', r['desc'], re.I) for r in rs):
         notes.append('DİQQƏT: paslanmayan/dupleks flanş var - material yoxlayın')
     if s.get('hold'):
@@ -160,12 +167,25 @@ def write_excel(out_path, register_rows, ship='SHIP', source_register=None):
     if source_register:
         wb = openpyxl.load_workbook(source_register)
         ws = wb['ÜMUMİ'] if 'ÜMUMİ' in wb.sheetnames else wb.worksheets[0]
+        def norm_header(v):
+            return ' '.join(str(v or '').split()).casefold()
+        for i, h in enumerate(HEADERS, 1):
+            actual = ws.cell(1, i).value
+            if norm_header(actual) != norm_header(h):
+                raise ValueError(f'Reyestr sütunları uyğun deyil: {L(i)}1 = {actual!r}; gözlənilən {h!r}')
         existing = {}
-        for r in range(2, ws.max_row + 1):
-            v = ws.cell(r, COL['SPOOL NOM'] + 1).value
+        last, next_n = 1, 1
+        for r, values in enumerate(ws.iter_rows(min_row=2, values_only=True), 2):
+            if any(v is not None for v in values):
+                last = r
+            v = values[COL['SPOOL NOM']]
             if v:
+                if v in existing:
+                    raise ValueError(f'Reyestrdə təkrar SPOOL NOM: {v}')
                 existing[v] = r
-        last = max(existing.values()) if existing else 1
+            number = values[COL['N']]
+            if isinstance(number, (int, float)) and not isinstance(number, bool) and number >= next_n:
+                next_n = int(number) + 1
         updated = added = 0
         for row in register_rows:
             name = row[COL['SPOOL NOM']]
@@ -181,10 +201,14 @@ def write_excel(out_path, register_rows, ship='SHIP', source_register=None):
                 updated += 1
             else:
                 last += 1
-                for i, v in enumerate(row):
+                new_row = list(row)
+                new_row[COL['N']] = next_n
+                next_n += 1
+                for i, v in enumerate(new_row):
                     ws.cell(last, i + 1).value = v
+                existing[name] = last
                 added += 1
-        wb.save(out_path)
+        save_workbook(wb, out_path)
         return dict(updated=updated, added=added)
 
     wb = openpyxl.Workbook()
@@ -208,5 +232,5 @@ def write_excel(out_path, register_rows, ship='SHIP', source_register=None):
         ws.column_dimensions[L(i)].width = 16
     ws.column_dimensions[L(COL['REMARKS'] + 1)].width = 70
     ws.freeze_panes = 'E2'
-    wb.save(out_path)
+    save_workbook(wb, out_path)
     return dict(updated=0, added=len(register_rows))
