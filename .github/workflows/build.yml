@@ -14,14 +14,22 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt pyinstaller
+      - name: Install local OCR engine
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          $ocr = Join-Path $env:ProgramFiles 'Tesseract-OCR'
+          if (-not (Test-Path (Join-Path $ocr 'tesseract.exe'))) { throw 'Tesseract not found' }
+          if (-not (Test-Path (Join-Path $ocr 'tessdata\eng.traineddata'))) { throw 'English OCR model missing' }
+          "MIRNEX_OCR_DIR=$ocr" >> $env:GITHUB_ENV
       - name: Compile Python sources
-        run: python -m compileall -q app.py spool_bom.py spool_register.py fabrication_dia.py safe_io.py system_estimator.py system_estimate_core.py tests
+        run: python -m compileall -q app.py spool_bom.py spool_register.py fabrication_dia.py safe_io.py system_estimator.py system_estimate_core.py system_auto.py tests
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
       - name: Build folder version
-        run: pyinstaller --noconfirm --onedir --windowed --name MIRNEX --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
+        run: pyinstaller --noconfirm --onedir --windowed --name MIRNEX --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf --add-data "$env:MIRNEX_OCR_DIR;ocr" app.py
       - name: Build debug version
-        run: pyinstaller --noconfirm --onefile --console --name MIRNEX-debug --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
+        run: pyinstaller --noconfirm --onefile --console --name MIRNEX-debug --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf --add-data "$env:MIRNEX_OCR_DIR;ocr" app.py
       - uses: actions/upload-artifact@v4
         with:
           name: MIRNEX-folder

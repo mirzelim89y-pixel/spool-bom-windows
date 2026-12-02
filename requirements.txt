@@ -2,3 +2,4 @@ pdfplumber
 openpyxl
 pymupdf
 customtkinter
+Pillow

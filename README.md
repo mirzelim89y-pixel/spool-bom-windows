@@ -52,3 +52,9 @@ This is an assisted preliminary pipe takeoff, not automatic routing or fabricati
 - PDF məlumatı yoxdursa istifadəçi fitting-end təxminini aktiv saxlaya bilər: dirsək 2, tee 3, reducer hər iki nominal ölçü, qaynaq flanşı 1. Bu, faktiki qaynaq xəritəsi deyil; field weld, pipe-to-pipe, fitting-to-fitting və naməlum uclar ayrıca yoxlanmalıdır. Natamam/naməlum sətirdə hesab boş saxlanılır. Təxmini nəticələr sarı, review qırmızı, PDF məlumatı yaşıl; REMARKS və MIRNEX Fab Review vərəqində mənbə/metod saxlanılır. Mövcud manual Fab dəyəri təxminlə əvəz olunmur.
 - Material boru təsvirində aşkar olunan markalara əsasən yazılır. Naməlum material və örtük qiymətləri uydurulmur. PDF Rev varsa istifadə olunur, yoxdursa interfeysdə seçilən Rev qalır.
 - Mövcud spool parser dəstəklədiyi PDF layout-ları ilə məhdudlaşır; faktiki spool sketch və reyestr şablonları ilə yoxlama tələb olunur.
+
+## System Estimator — avtomatik ilkin ssenari
+1. GA və P&ID PDF-i seçin, **AVTOMATİK ANALİZ ET** düyməsini basın. OCR lokal işləyir, PDF-lər göndərilmir. Hazır Windows build-ə Tesseract və English modeli əlavə olunur. Python mənbə versiyasında Tesseract ayrıca quraşdırılmalıdır.
+2. GA-dan LOA/LBP/en/dərinlik, P&ID-dən OD × qalınlıq namizədləri, material və xətt tag-ları oxunur. Vektor/skan yazılar OCR edilir; OCR namizədləri təsdiqlənməlidir.
+3. Frame məlumatı olduqda əsas bort xətti üçün ox boyu ssenari hesablanır. Digər təkrarsız tag-lar üçün **yalnız büdcə həssaslığı ssenarisi**: bir lokal xətt = B/2 (B/4–B). Bu fərziyyə faktiki marşrut deyil; uzununa/şaquli keçidlər, tag olmayan xətlər və OCR səhvləri tam əhatə edilmir. Ölçü və marşrut dəlili yoxdursa uzunluq boş qalır, sıfır sayılmır. Frame pitch açıq məlumatdan və ya GA vərəqinin 90%-i gövdə eni fərziyyəsi ilə təxmini alınır. Nəticə satınalma/istehsal miqdarı kimi istifadə edilməməlidir.
+4. **Avtomatik Excel saxla** — ssenari, mənbə və fərziyyə vərəqləri. Əl ilə ölçmə əvvəlki kimi ayrıdır.

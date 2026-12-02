@@ -1,5 +1,7 @@
 """MIRNEX System Estimator: assisted, calibrated preliminary takeoff."""
 import os
+import queue
+import threading
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox
 
@@ -132,6 +134,8 @@ class EstimatorWindow(tk.Toplevel):
         self.geometry("1320x850")
         self.minsize(920, 620)
         self.segments = []
+        self.auto_running = False
+        self.auto_queue = queue.Queue()
         self.scale = None
         self.cal_points = []
         self.route_points = []
@@ -143,11 +147,16 @@ class EstimatorWindow(tk.Toplevel):
         self.size = tk.StringVar()
         self.vertical = tk.StringVar(value="0")
         self.note = tk.StringVar()
-        self.info = tk.StringVar(value="GA və P&ID seçin. GA-da məlum ölçü ilə miqyası kalibr edin.")
+        self.info = tk.StringVar(value="GA və P&ID seçin, sonra AVTOMATİK ANALİZ ET düyməsini basın.")
         self.protocol("WM_DELETE_WINDOW", self.close)
 
-        ttk.Label(self, text="İLKİN TƏXMİN — istehsal ölçüsü deyil. Yalnız işarələnmiş marşrutlar cəmlənir.",
+        ttk.Label(self, text="İLKİN TƏXMİN — avtomatik ssenari və əl ilə ölçmə ayrı nəticələrdir.",
                   foreground="#a04020").pack(fill="x", padx=10, pady=5)
+        automatic = ttk.Frame(self, padding=8)
+        automatic.pack(fill="x")
+        self.auto_btn = ttk.Button(automatic, text="AVTOMATİK ANALİZ ET", command=self.start_auto)
+        self.auto_btn.pack(side="left", padx=5)
+        ttk.Label(automatic, text="GA ölçüləri + P&ID boru etiketləri → ilkin ssenari (OCR, REVIEW)").pack(side="left", padx=8)
         panes = ttk.Panedwindow(self, orient="horizontal")
         panes.pack(fill="both", expand=True, padx=8)
         self.ga = PdfPane(panes, "GA", on_context=self.reset_view, on_click=self.ga_click, allow_open=self.replace_source)
@@ -191,7 +200,90 @@ class EstimatorWindow(tk.Toplevel):
         self.total_label = ttk.Label(controls, text="0 marşrut")
         self.total_label.pack(side="right", padx=12)
 
+    def start_auto(self):
+        if self.auto_running:
+            return
+        if not self.ga.path or not self.pid.path:
+            messagebox.showwarning("Avtomatik analiz", "Əvvəl hər iki PDF-i seçin.", parent=self)
+            return
+        self.auto_running = True
+        self.auto_btn.configure(state="disabled")
+        self.info.set("Avtomatik analiz: PDF oxunur...")
+        ga_path, pid_path = self.ga.path, self.pid.path
+        def worker():
+            try:
+                from system_auto import analyze
+                result = analyze(ga_path, pid_path, lambda msg: self.auto_queue.put(("progress", msg)))
+                self.auto_queue.put(("done", result))
+            except Exception as exc:
+                self.auto_queue.put(("error", str(exc)))
+        threading.Thread(target=worker, daemon=True).start()
+        self.after(150, self.poll_auto)
+
+    def poll_auto(self):
+        try:
+            while True:
+                event, data = self.auto_queue.get_nowait()
+                if event == "progress":
+                    self.info.set(data)
+                else:
+                    self.auto_running = False
+                    self.auto_btn.configure(state="normal")
+                    if event == "done":
+                        self.info.set(f"Avtomatik analiz tamamlandı: {len(data['rows'])} ölçü namizədi. REVIEW.")
+                        self.show_auto(data)
+                    else:
+                        self.info.set("Avtomatik analiz xətası")
+                        messagebox.showerror("Avtomatik analiz", data, parent=self)
+        except queue.Empty:
+            pass
+        if self.auto_running:
+            self.after(150, self.poll_auto)
+
+    def show_auto(self, result):
+        win = tk.Toplevel(self)
+        win.title("MIRNEX | Avtomatik sistem ssenarisi")
+        win.geometry("1200x650")
+        ttk.Label(win, text="TƏXMİNİ SSENARİ — bütün sistemin dəqiq boru tələbatı deyil. OCR və marşrutları yoxlayın.",
+                  foreground="#a04020", wraplength=1120).pack(fill="x", padx=10, pady=8)
+        dimensions = " | ".join(f"{k}: {v:g} m" for k, v in result["dimensions"].items())
+        ttk.Label(win, text="GA: " + (dimensions or "Ölçülər oxunmadı"), wraplength=1100).pack(fill="x", padx=10)
+        frame = ttk.Frame(win)
+        frame.pack(fill="both", expand=True, padx=10, pady=6)
+        columns=("mat","od","wall","tags","axis","low","mid","high","status","pages")
+        tree=ttk.Treeview(frame, columns=columns, show="headings")
+        for c,t,w in zip(columns,("Material","OD mm","t mm","Tag","Ox boyu m","Aşağı m","Orta m","Yuxarı m","Status","P&ID səh."),(145,70,65,50,90,85,85,85,330,90)):
+            tree.heading(c,text=t); tree.column(c,width=w,stretch=False)
+        y=ttk.Scrollbar(frame,orient="vertical",command=tree.yview)
+        x=ttk.Scrollbar(frame,orient="horizontal",command=tree.xview)
+        tree.configure(yscrollcommand=y.set,xscrollcommand=x.set)
+        tree.grid(row=0,column=0,sticky="nsew"); y.grid(row=0,column=1,sticky="ns"); x.grid(row=1,column=0,sticky="ew")
+        frame.grid_rowconfigure(0,weight=1); frame.grid_columnconfigure(0,weight=1)
+        def f(v):
+            return "—" if v is None else f"{v:.2f}"
+        for r in result["rows"]:
+            tree.insert("","end",values=(r["material"],r["od"],r["wall"],r["tags"],f(r["trunk"]),f(r["low"]),f(r["estimate"]),f(r["high"]),r["status"],r["pages"]))
+        notes=tk.Text(win,height=6,wrap="word")
+        notes.pack(fill="x",padx=10,pady=4)
+        notes.insert("end","Model: bir lokal tag üçün B/2 (B/4..B) fərziyyəsi; frame oxu üzrə əsas xətt ssenarisi ayrıdır. Bu, boru yolunun ölçülməsi deyil.\n"+"\n".join(result["warnings"]))
+        notes.configure(state="disabled")
+        def save():
+            if not result["rows"]:
+                messagebox.showwarning("Excel","Ölçü namizədi tapılmadı.",parent=win); return
+            path=filedialog.asksaveasfilename(parent=win,initialfile="MIRNEX_Auto_System_Estimate.xlsx",defaultextension=".xlsx",filetypes=[("Excel","*.xlsx")])
+            if path:
+                try:
+                    from system_auto import export_auto
+                    export_auto(path,result)
+                    messagebox.showinfo("Excel","İlkin ssenari saxlanıldı.",parent=win)
+                except Exception as exc:
+                    messagebox.showerror("Excel",str(exc),parent=win)
+        ttk.Button(win,text="Avtomatik Excel saxla",command=save).pack(anchor="e",padx=10,pady=8)
+
     def replace_source(self):
+        if self.auto_running:
+            messagebox.showwarning("Avtomatik analiz", "Analiz gedərkən PDF dəyişdirilə bilməz.", parent=self)
+            return False
         if self.segments and not messagebox.askyesno("Yeni PDF", "PDF dəyişirsə cari marşrut siyahısı silinəcək. Davam edilsin?", parent=self):
             return False
         if self.segments:
@@ -204,7 +296,7 @@ class EstimatorWindow(tk.Toplevel):
         self.scale, self.mode = None, None
         self.cal_points.clear()
         self.route_points.clear()
-        self.info.set("GA görünüşü üçün miqyası yenidən kalibr edin. Saxlanmış marşrutlar qalır.")
+        self.info.set("GA və P&ID seçin → AVTOMATİK ANALİZ ET; əl ilə ölçmə üçün kalibr seçin.")
 
     def start_calibration(self):
         if self.ga.doc is None:
@@ -357,6 +449,9 @@ class EstimatorWindow(tk.Toplevel):
                 messagebox.showerror("Excel", str(exc), parent=self)
 
     def close(self):
+        if self.auto_running:
+            messagebox.showinfo("Avtomatik analiz", "Analiz bitmədən bu pəncərəni bağlamayın.", parent=self)
+            return
         if self.segments and not messagebox.askyesno("Bağla", "Cari marşrut siyahısı pəncərə ilə bağlanacaq. Excel-i saxladınızmı? Bağlansın?", parent=self):
             return
         self.ga.close()
