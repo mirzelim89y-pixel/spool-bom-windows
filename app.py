@@ -215,6 +215,9 @@ class App(ctk.CTk):
                               font=ctk.CTkFont("Segoe UI", 14), command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=12, pady=2)
             self.nav[key] = b
+        ctk.CTkButton(side, text="System Estimator", anchor="w", height=40,
+                      fg_color="transparent", text_color=TEXT, hover_color=CARD2,
+                      command=self._open_system_estimator).pack(fill="x", padx=12, pady=2)
         ctk.CTkLabel(side, text="Görünüş", text_color=DIM, font=ctk.CTkFont("Segoe UI", 11)
                      ).pack(side="bottom", anchor="w", padx=20, pady=(0, 4))
         self.theme_var = tk.StringVar(value="Tünd" if self.cfg.get("theme", "Dark") == "Dark" else "Açıq")
@@ -225,6 +228,10 @@ class App(ctk.CTk):
                                ).pack(side="bottom", fill="x", padx=14, pady=(0, 6))
         self.theme_seg = None
         ctk.CTkLabel(side, text=f"v{VERSION}", text_color=DIM).pack(side="bottom", pady=(0, 16))
+
+    def _open_system_estimator(self):
+        from system_estimator import open_estimator
+        open_estimator(self)
 
     def show(self, name):
         for k, f in self.pages.items():
