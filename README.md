@@ -23,7 +23,7 @@ Sol menyudan "Reyestr (Excel)" seçin. Əvvəlcə Analiz səhifəsində PDF-lər
 - istəsəniz "Mövcud reyestr" seçin: eyni SPOOL NOM olan sətirlər YENİLƏNİR (istehsal, tarix, qaynaqçı sütunları toxunulmur), yeni spoollar sona əlavə olunur;
 - "Reyestr yarat" → yeni Excel faylının yeri seçilir. Cədvəldə nəticə göstərilir.
 
-Sketch-dən oxunmayan sahələr boş qalır: Fab Dia INCH, tarixlər, qaynaqçı, test. Spool tipi (Midd.sp./Penetration) PENETRATION sətirinə görə təyin olunur, digərləri üçün Midd.sp. yazılır - yoxlayın.
+Sketch-dən oxunmayan faktiki istehsal sahələri (tarixlər, qaynaqçı, test) boş qalır. Spool tipi (Midd.sp./Penetration) PENETRATION sətirinə görə təyin olunur, digərləri üçün Midd.sp. yazılır - yoxlayın.
 
 Düzəliş (v2.1): Part List-də bəzi sətirlərdə təsvir ölçü sütununa çox yaxın başladığı üçün boru sətri buraxılırdı, həmçinin "SCH 80," kimi mətn miqdar kimi oxunurdu. Hər ikisi düzəldildi.
 
@@ -45,3 +45,10 @@ Düzəliş (v2.1): Part List-də bəzi sətirlərdə təsvir ölçü sütununa �
 
 ## Experimental System Estimator (GA + P&ID)
 This is an assisted preliminary pipe takeoff, not automatic routing or fabrication sizing. Open System Estimator in the sidebar. Select a local GA PDF and a P&ID PDF. On the same GA view, enter a confirmed real-world dimension in mm and click its two endpoints; then click estimated route bends. Specify a unique segment ID, deck/view, material, OD x wall thickness from the P&ID, and any independently estimated vertical length (mm). Select the relevant P&ID page before adding the segment. Split routes at diameter/material changes; count each physical segment once. Calibrate each separate GA view even on the same page. The summary groups by material, OD and wall; Excel includes only measured routes and a source audit sheet. Selectable PDF text can suggest size pairs; outlined/scanned text requires manual confirmation. Do not interpret missing routes as zero required material. Pipe-routing and OCR automation are not implemented. No uploaded ship documents are included.
+
+## Universal reyestr + Fabrication Dia Inch
+- Yeni reyestr əvvəlki 47 sütunu saxlayır. Mövcud Excel-də başlıqlar sıra, sətir, hərf registri və tanınmış alias-lar üzrə xəritələnir; məlum olmayan/istehsal sütunlarına toxunulmur. Fab Dia və Remarks yoxdursa əlavə edilir.
+- `Fab Dia INCH`: açıq `FAB DIA INCH: 12` və ya `SHOP WELD SUMMARY: 2 x DN100; 1 x 2"` kimi PDF məlumatına üstünlük verilir. DN nominal NPS ölçüsünə çevrilir (OD/25.4 deyil).
+- PDF məlumatı yoxdursa istifadəçi fitting-end təxminini aktiv saxlaya bilər: dirsək 2, tee 3, reducer hər iki nominal ölçü, qaynaq flanşı 1. Bu, faktiki qaynaq xəritəsi deyil; field weld, pipe-to-pipe, fitting-to-fitting və naməlum uclar ayrıca yoxlanmalıdır. Natamam/naməlum sətirdə hesab boş saxlanılır. Təxmini nəticələr sarı, review qırmızı, PDF məlumatı yaşıl; REMARKS və MIRNEX Fab Review vərəqində mənbə/metod saxlanılır. Mövcud manual Fab dəyəri təxminlə əvəz olunmur.
+- Material boru təsvirində aşkar olunan markalara əsasən yazılır. Naməlum material və örtük qiymətləri uydurulmur. PDF Rev varsa istifadə olunur, yoxdursa interfeysdə seçilən Rev qalır.
+- Mövcud spool parser dəstəklədiyi PDF layout-ları ilə məhdudlaşır; faktiki spool sketch və reyestr şablonları ilə yoxlama tələb olunur.

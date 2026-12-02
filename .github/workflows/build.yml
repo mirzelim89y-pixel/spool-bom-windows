@@ -15,7 +15,7 @@ jobs:
           python-version: "3.11"
       - run: pip install -r requirements.txt pyinstaller
       - name: Compile Python sources
-        run: python -m compileall -q app.py spool_bom.py spool_register.py safe_io.py system_estimator.py system_estimate_core.py tests
+        run: python -m compileall -q app.py spool_bom.py spool_register.py fabrication_dia.py safe_io.py system_estimator.py system_estimate_core.py tests
       - name: Run regression tests
         run: python -m unittest discover -s tests -v
       - name: Build folder version

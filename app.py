@@ -615,13 +615,14 @@ class App(ctk.CTk):
                 ("l1", "Boru 1 (mm)", 100, "e"), ("l2", "Boru 2 (mm)", 100, "e"),
                 ("wt", "Çəki (kg)", 80, "e"), ("cut", "Kəsim", 70, "center"),
                 ("elb", "Dirsək", 70, "center"), ("fl", "Flanş", 70, "center"),
-                ("fl2", "Flanş 2", 70, "center"), ("rem", "Qeyd", 420, "w")]
+                ("fl2", "Flanş 2", 70, "center"), ("fab", "Fab Dia INCH", 105, "e"),
+                ("rem", "Qeyd", 420, "w")]
 
     def _page_register(self, p):
         self.reg_src = None
         self.last_reg_output = None
         p.grid_rowconfigure(2, weight=1)
-        ctk.CTkLabel(p, text="Spool reyestri (ÜMUMİ formatı, 47 sütun)",
+        ctk.CTkLabel(p, text="Spool reyestri — universal Excel + Fab Dia INCH",
                      font=ctk.CTkFont("Segoe UI", 20, "bold"), text_color=TEXT
                      ).grid(row=0, column=0, sticky="w", pady=(0, 10))
         c1 = self._card(p, "Mənbə və çıxış")
@@ -635,6 +636,9 @@ class App(ctk.CTk):
         ctk.CTkLabel(g, textvariable=self.reg_src_var, text_color=TEXT).grid(row=1, column=1, sticky="w", padx=12)
         self._btn(g, "Seç...", self.pick_reg_src, width=90).grid(row=1, column=2)
         self._btn(g, "Təmizlə", self.clear_reg_src, width=90).grid(row=1, column=3, padx=6)
+        self.reg_fab_estimate = tk.BooleanVar(value=True)
+        ctk.CTkCheckBox(g, text="Fab Dia: PDF məlumatı yoxdursa fitting təxmini (REVIEW)",
+                        variable=self.reg_fab_estimate).grid(row=2, column=0, columnspan=4, sticky="w", pady=5)
         r = ctk.CTkFrame(c1, fg_color="transparent"); r.pack(fill="x", padx=16, pady=(4, 14))
         self.reg_run = self._btn(r, "Reyestr yarat", self.run_register, gold=True, width=170)
         self.reg_run.pack(side="left")
@@ -671,10 +675,10 @@ class App(ctk.CTk):
         self.reg_run.configure(state="disabled")
         self.reg_status.configure(text="Oxunur...")
         paths = [x[0] if isinstance(x, (tuple, list)) else x for x in self.pdfs]
-        args = (paths, out, self.reg_rev.get().strip() or "C01", self.reg_src)
+        args = (paths, out, self.reg_rev.get().strip() or "C01", self.reg_src, self.reg_fab_estimate.get())
         threading.Thread(target=self._register_worker, args=args, daemon=True).start()
 
-    def _register_worker(self, pdfs, out, rev, src):
+    def _register_worker(self, pdfs, out, rev, src, fab_estimate=True):
         try:
             warnings, rows_all, spools_all = [], [], {}
             for pdf in pdfs:
@@ -682,7 +686,7 @@ class App(ctk.CTk):
                 core.merge_spool_results(rows_all, spools_all, rows, spools)
             if not rows_all:
                 raise ValueError("Part List tapılmadı - PDF formatını yoxlayın.")
-            reg_rows = reg.build_rows(rows_all, spools_all, {"rev": rev})
+            reg_rows = reg.build_rows(rows_all, spools_all, {"rev": rev, "fab_estimate": fab_estimate})
             info = reg.write_excel(out, reg_rows, source_register=src)
             self.q.put(("reg_done", out, reg_rows, info, warnings))
         except Exception as e:
@@ -695,10 +699,13 @@ class App(ctk.CTk):
         vals = []
         for row in reg_rows:
             g = lambda h: row[reg.COL[h]]
+            fab_value = g("Fab Dia \nINCH")
             vals.append(((g("SPOOL NOM"), g("System"), g("Pipe (DIA)") or "", g("Pipe (SCH)") or "",
                           g("Pipe length,\n mm") or "", g("Pipe length 2,\n mm") or "",
                           g("WEIGHT") or "", g("Cutting quantity"), g("Elbow qua"),
-                          g("flange qua"), g("flange qua 2"), g("REMARKS") or ""), None))
+                          g("flange qua"), g("flange qua 2"),
+                          "" if fab_value is None else f"{fab_value:g}",
+                          g("REMARKS") or ""), None))
         self.t_reg.set_rows(vals)
         txt = f"Hazırdır: {info['added']} yeni, {info['updated']} yenilənib"
         self.warns = [w for w in warnings if w[0] != "-"]

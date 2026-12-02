@@ -40,6 +40,7 @@ import sys
 import traceback
 
 from safe_io import save_workbook
+from fabrication_dia import read_pdf_fab
 
 if sys.stdout is None:
     sys.stdout = open(os.devnull, 'w')
@@ -244,6 +245,9 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                         cls=g(r'CLASS\s*:\s*(\S+)'), block=g(r'BLOCK\s*:\s*(\S+)') or '',
                         tbc='confirmed on site' in txt.lower(),
                         hold=bool(re.search(r'ON\s*HOLD', txt, re.I)))
+            # Register-only metadata; BOM grouping/quantities unchanged.
+            meta['fab_pdf'] = read_pdf_fab(txt)
+            meta['rev'] = g(r'\bREV(?:ISION)?\.?\s*:\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
             if not meta['block'] or not meta['cls']:
                 warnings.append((src, pi + 1, f'{sp}: BLOCK / CLASS oxunmadi (REVIEW)'))
             xn, q = hdr[0], qt[0]
@@ -290,6 +294,7 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
             if not items:
                 warnings.append((src, pi + 1, f'{sp}: Part List setirleri oxunmadi (REVIEW)'))
             nos = sorted(i['no'] for i in items)
+            meta['part_list_complete'] = bool(items) and len(items) == len(nums) and nos == list(range(1, len(nos) + 1))
             if nos != list(range(1, len(nos) + 1)):
                 warnings.append((src, pi + 1, f'{sp}: setir nomreleri ardicil deyil {nos} - Part List\'i gozle yoxlayin'))
             for it in items:
