@@ -39,6 +39,8 @@ import subprocess
 import sys
 import traceback
 
+from safe_io import save_workbook
+
 if sys.stdout is None:
     sys.stdout = open(os.devnull, 'w')
 if sys.stderr is None:
@@ -151,7 +153,7 @@ def hold_pages(pdf_path):
 # ----------------------------------------------------------------------------
 
 def parse_pdf(path, warnings, progress_callback=None, page_range=None):
-    """PDF-i pdfplumber ile tek kecidde oxuyur; elave PyMuPDF teleb etmir."""
+    """PDF-i PyMuPDF (yoxdursa pdfplumber) ile oxuyur."""
     src = os.path.basename(path)
     rows, spools = [], {}
 
@@ -224,7 +226,7 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
             hdr = [w for w in ws if w['text'] == 'No' and w['top'] < 80]
             msp = re.search(r'SPOOL\s*:\s*(\S+)', txt)
             if not (qt and hdr and msp):
-                if pi > 0:
+                if pi > 0 or msp or qt or hdr:
                     warnings.append((src, pi + 1, 'Part List / SPOOL tapilmadi - sehife kecildi (yoxlayin)'))
                 if progress_callback:
                     progress_callback('PDF sehifeleri oxunur', pi + 1, total_pages)
@@ -239,9 +241,11 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
             meta = dict(src=src, page=pi + 1,
                         system=re.sub(r'\s+[A-H]$', '', (g(r'SYSTEM\s*:\s*(.+)') or '').strip()),
                         weight=g(r'WEIGHT\s*:\s*([\d.]+)', float),
-                        cls=g(r'CLASS\s*:\s*(\S+)'), block=g(r'BLOCK\s*:\s*(\S+)'),
+                        cls=g(r'CLASS\s*:\s*(\S+)'), block=g(r'BLOCK\s*:\s*(\S+)') or '',
                         tbc='confirmed on site' in txt.lower(),
                         hold=bool(re.search(r'ON\s*HOLD', txt, re.I)))
+            if not meta['block'] or not meta['cls']:
+                warnings.append((src, pi + 1, f'{sp}: BLOCK / CLASS oxunmadi (REVIEW)'))
             xn, q = hdr[0], qt[0]
             ytop = q['top'] + 8
             nb = [w for w in ws if w['text'] == 'NOTES' and w['x0'] > xn['x0'] - 28 and w['top'] > ytop]
@@ -278,10 +282,13 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                 desc = ' '.join(' '.join(x['text'] for x in sorted(l[1], key=lambda w: w['x0']))
                                 for l in cluster(dw))
                 if not (qty and qty.isdigit() and desc.strip()):
+                    warnings.append((src, pi + 1, f'{sp} item {n["text"]}: QTY / Description oxunmadi (REVIEW)'))
                     continue
                 items.append(dict(no=int(n['text']), raw=desc, qty=int(qty),
                                   total=int(tot) if tot and tot.isdigit() else None))
 
+            if not items:
+                warnings.append((src, pi + 1, f'{sp}: Part List setirleri oxunmadi (REVIEW)'))
             nos = sorted(i['no'] for i in items)
             if nos != list(range(1, len(nos) + 1)):
                 warnings.append((src, pi + 1, f'{sp}: setir nomreleri ardicil deyil {nos} - Part List\'i gozle yoxlayin'))
@@ -315,7 +322,7 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                                 cuts.append(int(w['text']))
             meta['cuts'] = cuts
             if sp in spools:
-                warnings.append((src, pi + 1, f'{sp}: eyni spool nomresi iki defe tapildi'))
+                raise ValueError(f'{sp}: duplicate spool in {src}, pages {spools[sp]["page"]} and {pi + 1}. Select one revision or check multi-page drawings.')
             spools[sp] = meta
             if progress_callback:
                 progress_callback('PDF sehifeleri oxunur', pi + 1, total_pages)
@@ -330,6 +337,17 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
 
 class Cancelled(Exception):
     pass
+
+
+def merge_spool_results(rows, spools, new_rows, new_spools):
+    """Reject ambiguous duplicate spool IDs before changing totals or metadata."""
+    duplicates = sorted(spools.keys() & new_spools.keys())
+    if duplicates:
+        details = ', '.join(f'{k} ({spools[k]["src"]}:{spools[k]["page"]} / '
+                            f'{new_spools[k]["src"]}:{new_spools[k]["page"]})' for k in duplicates[:10])
+        raise ValueError(f'Duplicate spool IDs: {details}. Select one revision or check multi-page drawings.')
+    rows.extend(new_rows)
+    spools.update(new_spools)
 
 
 def count_pages(path):
@@ -352,9 +370,16 @@ def parse_pdf_parallel(path, warnings, progress_callback=None, workers=None, can
     """parse_pdf ile eyni netice; boyuk PDF-leri bir nece prosessorda oxuyur."""
     import concurrent.futures as cf
     total = count_pages(path)
-    workers = workers or max(1, (os.cpu_count() or 2) - 1)
+    workers = max(1, min(workers or min(8, max(1, (os.cpu_count() or 2) - 1)), total or 1, 61))
+    if cancel is not None and cancel.is_set():
+        raise Cancelled()
     if workers <= 1 or total < 20:
-        return parse_pdf(path, warnings, progress_callback)
+        def checked_progress(phase, cur, tot):
+            if cancel is not None and cancel.is_set():
+                raise Cancelled()
+            if progress_callback:
+                progress_callback(phase, cur, tot)
+        return parse_pdf(path, warnings, checked_progress)
     src = os.path.basename(path)
     n_chunks = min(total, workers * 3)
     size = -(-total // n_chunks)
@@ -379,12 +404,8 @@ def parse_pdf_parallel(path, warnings, progress_callback=None, workers=None, can
             raise
     rows, spools = [], {}
     for (r, sp, w) in results:
-        rows += r
+        merge_spool_results(rows, spools, r, sp)
         warnings.extend(w)
-        for k, meta in sp.items():
-            if k in spools:
-                warnings.append((src, meta['page'], f'{k}: eyni spool nomresi iki defe tapildi'))
-            spools[k] = meta
     return rows, spools
 
 
@@ -415,13 +436,18 @@ def summarize(rows, spools):
                 a['tbc'] += r['qty']
     keys = sorted(agg, key=lambda k: (TYPE_ORDER.index(k[0]), dn_num(dn[k].split(' x ')[0]), k[1], k[2]))
     bom = [dict(no=i + 1, type=k[0], desc=k[1], area=k[2], cls=k[3], **agg[k]) for i, k in enumerate(keys)]
+    by_spool = collections.defaultdict(list)
+    for r in rows:
+        by_spool[r['spool']].append(r)
     sl = []
     for sp, s in sorted(spools.items(), key=lambda kv: (kv[1]['src'], kv[1]['page'])):
-        pr = [r for r in rows if r['spool'] == sp and r['type'] == 'PIPE']
+        part_rows = by_spool[sp]
+        pr = [r for r in part_rows if r['type'] == 'PIPE']
         mm = sum(r['length'] or 0 for r in pr)
         pcs = sum(r['qty'] for r in pr)
         cuts = s['cuts']
-        ok = abs(mm - sum(cuts)) <= len(cuts) and pcs == len(cuts)
+        ok = (bool(part_rows) and all(r['length'] is not None for r in pr)
+              and abs(mm - sum(cuts)) <= len(cuts) and pcs == len(cuts))
         sl.append(dict(spool=sp, page=s['page'], system=s['system'].split('/')[-1].strip() or s['system'],
                        area=s['block'], cls='Class ' + str(s['cls']), weight=s['weight'], mm=mm,
                        cut_mm=sum(cuts), pcs=pcs, cut_pcs=len(cuts), ok=ok, hold=s['hold'], tbc=s['tbc'],
@@ -511,7 +537,7 @@ def build_excel(rows, spools, warnings, out, ship, sources):
         typ, desc, area, cls = k
         wsb.cell(row=r, column=1, value=i + 1)
         wsb.cell(row=r, column=2, value=desc)
-        crit = f"{D('H')},$B{r},{D('D')},$G{r},{D('E')},$H{r}"
+        crit = f"{D('H')},$B{r},{D('D')},$G{r},{D('E')},$H{r},{D('G')},$M{r}"
         if typ == 'PIPE':
             wsb.cell(row=r, column=3, value=f"=SUMIFS({D('K')},{crit})")
             wsb.cell(row=r, column=10, value=f"=SUMIFS({D('K')},{crit},{D('L')},\"Yes\")")
@@ -592,7 +618,9 @@ def build_excel(rows, spools, warnings, out, ship, sources):
     for i, (sp, s) in enumerate(sl, 2):
         vals = [sp, s['page'], f"=SUMIFS({D('K')},{D('A')},A{i})", sum(s['cuts']),
                 f"=SUMIFS({D('J')},{D('A')},A{i},{D('G')},\"PIPE\")", len(s['cuts']),
-                f'=C{i}-D{i}', f'=IF(AND(ABS(G{i})<=F{i},E{i}=F{i}),"OK","CHECK")']
+                f'=C{i}-D{i}',
+                f'=IF(AND(ABS(G{i})<=F{i},E{i}=F{i},COUNTIF({D("A")},A{i})>0,'
+                f'COUNTIFS({D("A")},A{i},{D("G")},"PIPE",{D("K")},"")=0),"OK","CHECK")']
         for j, v in enumerate(vals, 1):
             c = wc.cell(row=i, column=j, value=v)
             c.font = FIN if j in (4, 6) else F
@@ -608,8 +636,10 @@ def build_excel(rows, spools, warnings, out, ship, sources):
     wc.cell(row=NS + 5, column=1, value='Unrecognised lines (OTHER)').font = FB
     wc.cell(row=NS + 5, column=3, value=f"=COUNTIF({D('G')},\"OTHER\")").font = FB
     wc.cell(row=NS + 6, column=1, value='CONTROL RESULT (hamisi 0 / OK)').font = FB
-    wc.cell(row=NS + 6, column=3, value=(f'=IF(AND(C{NS + 2}=0,C{NS + 3}=0,C{NS + 4}=0,C{NS + 5}=0),'
+    wc.cell(row=NS + 6, column=3, value=(f'=IF(AND(C{NS + 2}=0,C{NS + 3}=0,C{NS + 4}=0,C{NS + 5}=0,C{NS + 7}=0),'
                                           f'"OK","ERROR")')).font = FB
+    wc.cell(row=NS + 7, column=1, value='Parser warnings (review before ordering)').font = FB
+    wc.cell(row=NS + 7, column=3, value=sum(w[0] != '-' for w in warnings)).font = FB
     wc.cell(row=NS + 8, column=1, value=('Tolerans: cizgi proqrami Part List-i yuvarlaqlasdirir, ona gore her kesim '
                                           'parcasi ucun 1 mm-e qeder ferq OK sayilir. Boru parca sayi da uygun olmalidir.')
             ).font = Font(name=AR, size=9, italic=True)
@@ -624,7 +654,7 @@ def build_excel(rows, spools, warnings, out, ship, sources):
         for j, v in enumerate(w, 1):
             c = ww.cell(row=i, column=j, value=v)
             c.font, c.border, c.alignment = F, BD, LFT
-    wb.save(out)
+    save_workbook(wb, out)
 
 
 # ----------------------------------------------------------------------------
@@ -656,19 +686,14 @@ def main():
     for p in pdfs:
         print('Oxunur:', p)
         r, s = parse_pdf(p, warnings)
-        for k in s:
-            if k in spools:
-                warnings.append((os.path.basename(p), s[k]['page'], f'{k}: bu spool evvelki faylda da var'))
-        rows += r
-        spools.update(s)
+        merge_spool_results(rows, spools, r, s)
     if not rows:
         sys.exit('Part List tapilmadi - PDF formati uygun deyil.')
     build_excel(rows, spools, warnings, out, a.ship, [os.path.basename(p) for p in pdfs])
     pipe = sum(r['length'] or 0 for r in rows if r['type'] == 'PIPE')
     print(f'\nSpool: {len(spools)} | movqe setri: {len(rows)} | boru cemi: {pipe} mm')
-    bad = [sp for sp, s in spools.items()
-           if abs(sum(r['length'] or 0 for r in rows if r['spool'] == sp and r['type'] == 'PIPE') - sum(s['cuts']))
-           > len(s['cuts'])]
+    _, spool_summary = summarize(rows, spools)
+    bad = [s['spool'] for s in spool_summary if not s['ok']]
     print('Cut List ile uygunsuz spool:', bad if bad else 'YOX (hamisi OK)')
     print('Xeberdarliq sayi:', len([w for w in warnings if w[0] != '-']))
     for w in warnings:

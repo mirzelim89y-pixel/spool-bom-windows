@@ -1,6 +1,8 @@
 name: Build Windows EXE
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [main]
   push:
     branches: [main]
 jobs:
@@ -12,6 +14,10 @@ jobs:
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt pyinstaller
+      - name: Compile Python sources
+        run: python -m compileall -q app.py spool_bom.py spool_register.py safe_io.py tests
+      - name: Run regression tests
+        run: python -m unittest discover -s tests -v
       - name: Build folder version
         run: pyinstaller --noconfirm --onedir --windowed --name SpoolBOM --collect-all customtkinter --collect-all pdfplumber --collect-all pdfminer --collect-all pymupdf app.py
       - name: Build debug version

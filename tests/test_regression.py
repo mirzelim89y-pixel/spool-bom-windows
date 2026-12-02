@@ -1,0 +1,140 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import openpyxl
+import spool_bom as core
+import spool_register as reg
+from safe_io import save_workbook
+
+
+def meta(page=1, src="drawing.pdf", cuts=None):
+    return dict(src=src, page=page, system="SW", weight=10, cls="II",
+                block="P-FWD", hold=False, tbc=False, cuts=[500] if cuts is None else cuts)
+
+
+def pipe(spool="P-FWD-SW100-5", length=500, qty=1, dn='2"', no=1):
+    desc = f"PIPE {dn} SCH 40"
+    return dict(spool=spool, page=1, src="drawing.pdf", no=no, type="PIPE",
+                desc=desc, raw=desc, dn=dn, qty=qty, length=length)
+
+
+class RegressionTests(unittest.TestCase):
+    def setUp(self):
+        self.sp = "P-FWD-SW100-5"
+        self.rows = [pipe(self.sp)]
+        self.spools = {self.sp: meta()}
+
+    def test_duplicate_rejected_without_mutation(self):
+        with self.assertRaisesRegex(ValueError, "Duplicate spool IDs"):
+            core.merge_spool_results(self.rows, self.spools, [pipe(self.sp)], {self.sp: meta(src="rev2.pdf")})
+        self.assertEqual(len(self.rows), 1)
+        self.assertEqual(self.spools[self.sp]["src"], "drawing.pdf")
+
+    def test_distinct_spools_merge(self):
+        core.merge_spool_results(self.rows, self.spools, [pipe("another")], {"another": meta(page=2)})
+        self.assertEqual(len(self.rows), 2)
+        self.assertEqual(len(self.spools), 2)
+
+    def test_summary_matches_cut_list(self):
+        bom, sl = core.summarize(self.rows, self.spools)
+        self.assertEqual(bom[0]["mm"], 500)
+        self.assertTrue(sl[0]["ok"])
+
+    def test_missing_length_and_empty_spool_not_ok(self):
+        self.spools[self.sp]["cuts"] = [0]
+        _, sl = core.summarize([pipe(self.sp, length=None)], self.spools)
+        self.assertFalse(sl[0]["ok"])
+        self.spools[self.sp]["cuts"] = []
+        _, sl = core.summarize([], self.spools)
+        self.assertFalse(sl[0]["ok"])
+
+    def test_cancellation_before_parse(self):
+        event = threading.Event()
+        event.set()
+        with patch.object(core, "count_pages", return_value=1), patch.object(core, "parse_pdf") as parse:
+            with self.assertRaises(core.Cancelled):
+                core.parse_pdf_parallel("ignored.pdf", [], workers=1, cancel=event)
+            parse.assert_not_called()
+
+    def test_sequential_cancellation_during_progress(self):
+        event = threading.Event()
+        def fake_parse(path, warnings, cb):
+            event.set()
+            cb("reading", 1, 2)
+        with patch.object(core, "count_pages", return_value=2), patch.object(core, "parse_pdf", side_effect=fake_parse):
+            with self.assertRaises(core.Cancelled):
+                core.parse_pdf_parallel("ignored.pdf", [], workers=1, cancel=event)
+
+    def test_excel_warning_control_and_sheet_structure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "bom.xlsx"
+            core.build_excel(self.rows, self.spools, [("drawing.pdf", 1, "REVIEW")], out, "TEST", ["drawing.pdf"])
+            wb = openpyxl.load_workbook(out)
+            self.assertEqual(wb.sheetnames, ["BOM", "Spool detail", "Spools", "Check", "Warnings"])
+            self.assertEqual(wb["Spool detail"]["K2"].value, 500)
+            self.assertIn("$M5", wb["BOM"]["C5"].value)
+            self.assertEqual(wb["Check"]["C9"].value, 1)
+            self.assertIn("C9=0", wb["Check"]["C8"].value)
+            self.assertIn("COUNTIFS", wb["Check"]["H2"].value)
+            wb.close()
+
+    def test_atomic_save_preserves_original_on_failure(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "existing.xlsx"
+            out.write_bytes(b"original")
+            wb = openpyxl.Workbook()
+            with patch("safe_io.os.replace", side_effect=PermissionError("locked")):
+                with self.assertRaises(PermissionError):
+                    save_workbook(wb, out)
+            self.assertEqual(out.read_bytes(), b"original")
+            self.assertEqual(list(Path(folder).iterdir()), [out])
+            with self.assertRaises(ValueError):
+                save_workbook(wb, Path(folder) / "drawing.pdf")
+            wb.close()
+
+    def test_register_extra_diameters_visible(self):
+        rows = [pipe(self.sp, 500, dn='4"'), pipe(self.sp, 200, dn='2"', no=2),
+                pipe(self.sp, 100, dn='1"', no=3)]
+        row = reg.build_rows(rows, self.spools)[0]
+        self.assertEqual(len(row), len(reg.HEADERS))
+        self.assertEqual(row[reg.COL["Pipe length,\n mm"]], 500)
+        self.assertEqual(row[reg.COL["Pipe length 2,\n mm"]], 200)
+        self.assertIn('1": 100', row[reg.COL["REMARKS"]])
+
+    def test_register_update_preserves_production_and_numbering(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "original.xlsx"
+            out = Path(folder) / "new.xlsx"
+            original = reg.build_rows(self.rows, self.spools)
+            original[0][reg.COL["N"]] = 20
+            original[0][reg.COL["Fabrication Group"]] = "A"
+            reg.write_excel(src, original)
+            another = "P-FWD-SW100-6"
+            updated = reg.build_rows([pipe(self.sp, 600), pipe(another)], {self.sp: meta(), another: meta(page=2)})
+            self.assertEqual(reg.write_excel(out, updated, source_register=src), {"updated": 1, "added": 1})
+            wb = openpyxl.load_workbook(out)
+            ws = wb.active
+            self.assertEqual(ws.cell(2, reg.COL["Fabrication Group"] + 1).value, "A")
+            self.assertEqual(ws.cell(2, reg.COL["N"] + 1).value, 20)
+            self.assertEqual(ws.cell(3, reg.COL["N"] + 1).value, 21)
+            self.assertEqual(ws.cell(2, reg.COL["Pipe length,\n mm"] + 1).value, 600)
+            wb.close()
+
+    def test_register_rejects_wrong_headers(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / "wrong.xlsx"
+            out = Path(folder) / "out.xlsx"
+            wb = openpyxl.Workbook()
+            wb.active["A1"] = "wrong"
+            wb.save(src)
+            wb.close()
+            with self.assertRaises(ValueError):
+                reg.write_excel(out, reg.build_rows(self.rows, self.spools), source_register=src)
+            self.assertFalse(out.exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

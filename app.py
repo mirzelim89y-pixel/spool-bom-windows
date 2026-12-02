@@ -30,8 +30,8 @@ except SystemExit as e:
 
 import spool_register as reg
 
-APP_NAME = "SPOOL BOM"
-VERSION = "2.1"
+APP_NAME = "MIRNEX SPOOL BOM"
+VERSION = "2.2-dev"
 
 # ---------------------------------------------------------------- reng paleti
 BG = ("#EEF2F7", "#0A1424")
@@ -203,9 +203,9 @@ class App(ctk.CTk):
         side = ctk.CTkFrame(self, width=210, corner_radius=0, fg_color=SIDE)
         side.grid(row=0, column=0, sticky="nsw")
         side.grid_propagate(False)
-        ctk.CTkLabel(side, text="SPOOL BOM", font=ctk.CTkFont("Segoe UI", 24, "bold"),
+        ctk.CTkLabel(side, text="MIRNEX", font=ctk.CTkFont("Segoe UI", 24, "bold"),
                      text_color=GOLD).pack(anchor="w", padx=20, pady=(24, 0))
-        ctk.CTkLabel(side, text="Material Analyzer", font=ctk.CTkFont("Segoe UI", 12),
+        ctk.CTkLabel(side, text="SPOOL BOM · Material Analyzer", font=ctk.CTkFont("Segoe UI", 12),
                      text_color=DIM).pack(anchor="w", padx=20, pady=(0, 22))
         self.nav = {}
         for key, text in (("analiz", "▶  Analiz"), ("netice", "▦  BOM nəticələri"),
@@ -509,11 +509,14 @@ class App(ctk.CTk):
         if not out:
             messagebox.showwarning(APP_NAME, "Excel faylının yolunu göstərin.")
             return
+        if not out.lower().endswith(".xlsx"):
+            messagebox.showwarning(APP_NAME, "Çıxış faylı .xlsx olmalıdır.")
+            return
         self.cfg.update(ship=self.ship.get(), parallel=self.par.get(), workers=self.workers.get(),
                         autoopen=self.autoopen.get())
         save_settings(self.cfg)
         w = self.workers.get()
-        workers = (int(w) if w.isdigit() else max(1, (os.cpu_count() or 2) - 1)) if self.par.get() else 1
+        workers = (int(w) if w.isdigit() else min(8, max(1, (os.cpu_count() or 2) - 1))) if self.par.get() else 1
         self.cancel.clear()
         self.running = True
         self.t0 = time.time()
@@ -548,11 +551,7 @@ class App(ctk.CTk):
                                                cancel=self.cancel)
                 if self.cancel.is_set():
                     raise core.Cancelled()
-                for k in s:
-                    if k in spools:
-                        warnings.append((os.path.basename(p), s[k]["page"], f"{k}: bu spool əvvəlki faylda da var"))
-                rows += r
-                spools.update(s)
+                core.merge_spool_results(rows, spools, r, s)
             if not rows:
                 raise ValueError("Part List tapılmadı - PDF formatını yoxlayın.")
             self.q.put(("progress", 0.93, "Excel faylı yaradılır..."))
@@ -580,7 +579,7 @@ class App(ctk.CTk):
         self.reg_src = None
         self.last_reg_output = None
         p.grid_rowconfigure(2, weight=1)
-        ctk.CTkLabel(p, text="Spool reyestri (ÜMUMİ formatı, 48 sütun)",
+        ctk.CTkLabel(p, text="Spool reyestri (ÜMUMİ formatı, 47 sütun)",
                      font=ctk.CTkFont("Segoe UI", 20, "bold"), text_color=TEXT
                      ).grid(row=0, column=0, sticky="w", pady=(0, 10))
         c1 = self._card(p, "Mənbə və çıxış")
@@ -638,8 +637,9 @@ class App(ctk.CTk):
             warnings, rows_all, spools_all = [], [], {}
             for pdf in pdfs:
                 rows, spools = core.parse_pdf_parallel(pdf, warnings)
-                rows_all += rows
-                spools_all.update(spools)
+                core.merge_spool_results(rows_all, spools_all, rows, spools)
+            if not rows_all:
+                raise ValueError("Part List tapılmadı - PDF formatını yoxlayın.")
             reg_rows = reg.build_rows(rows_all, spools_all, {"rev": rev})
             info = reg.write_excel(out, reg_rows, source_register=src)
             self.q.put(("reg_done", out, reg_rows, info, warnings))
@@ -659,8 +659,11 @@ class App(ctk.CTk):
                           g("flange qua"), g("flange qua 2"), g("REMARKS") or ""), None))
         self.t_reg.set_rows(vals)
         txt = f"Hazırdır: {info['added']} yeni, {info['updated']} yenilənib"
-        if warnings:
-            txt += f"  |  ⚠ {len(warnings)} xəbərdarlıq (Analiz səhifəsində yoxlayın)"
+        self.warns = [w for w in warnings if w[0] != "-"]
+        self.t_warn.set_rows([((w[0], w[1], w[2]), "bad") for w in self.warns])
+        self.nav["xeb"].configure(text=f"⚠  Xəbərdarlıqlar ({len(self.warns)})" if self.warns else "⚠  Xəbərdarlıqlar")
+        if self.warns:
+            txt += f"  |  ⚠ {len(self.warns)} xəbərdarlıq (Xəbərdarlıqlar səhifəsinə baxın)"
         self.reg_status.configure(text=txt)
 
     def _reg_fail(self, msg, tb):

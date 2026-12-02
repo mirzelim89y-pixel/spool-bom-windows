@@ -1,4 +1,4 @@
-# Spool BOM (Windows) v2.1
+# MIRNEX SPOOL BOM (Windows) v2.2-dev
 
 Spool sketch PDF-lərindən (Part List + Cut List) sifariş BOM-u (Excel, bütün uzunluqlar mm) hazırlayır.
 
@@ -25,9 +25,17 @@ Sketch-dən oxunmayan sahələr boş qalır: Fab Dia INCH, tarixlər, qaynaqçı
 Düzəliş (v2.1): Part List-də bəzi sətirlərdə təsvir ölçü sütununa çox yaxın başladığı üçün boru sətri buraxılırdı, həmçinin "SCH 80," kimi mətn miqdar kimi oxunurdu. Hər ikisi düzəldildi.
 
 ## .exe yaratmaq
-`build_exe.bat` → nəticə: `dist\SpoolBOM.exe`
+`build_exe.bat` → testlərdən sonra nəticə: `dist\SpoolBOM\SpoolBOM.exe` (bütöv qovluğu saxlayın).
 
 ## Fayllar
 - `app.py` – interfeys (CustomTkinter)
 - `spool_bom.py` – PDF oxuma, BOM Excel yaratma, xülasə (əmr sətrindən də işləyir)
-- `spool_register.py` – PDF oxunuşundan spool reyestri (48 sütun) yaradır və mövcud reyestri yeniləyir
+- `spool_register.py` – PDF oxunuşundan spool reyestri (47 sütun) yaradır və mövcud reyestri yeniləyir
+
+## v2.2-dev — yoxlama versiyası
+- Təkrar SPOOL NOM aşkar edilərsə BOM və reyestr yaradılması dayandırılır. Reviziya və çoxsəhifəli sketch yoxlanmalıdır; proqram avtomatik seçim etmir.
+- Mövcud reyestrin sütunları uyğun gəlmədikdə yeniləmə dayandırılır. Kodda 47 başlıq mövcuddur; faktiki 48 sütunlu şablon ayrıca yoxlanmalıdır.
+- İkidən artıq ölçülərin məlumatı REMARKS sütununa əlavə olunur. Material üçün əvvəlki CS qəbulundan istifadə edilir və təsdiqləmə qeydi əlavə olunur.
+- Oxunmayan sətirlər xəbərdarlıq yaradır; Check vərəqinin CONTROL RESULT göstəricisi xəbərdarlıqları da nəzərə alır.
+- Excel əvvəl müvəqqəti fayla yazılır; uğurlu yazılışdan sonra hədəf faylı əvəz edir.
+- Test: `python -m unittest discover -s tests -v`. Real sketch və reyestr şablonları ilə müqayisə, eləcə də Windows interfeys testi buraxılışdan əvvəl tələb olunur.
