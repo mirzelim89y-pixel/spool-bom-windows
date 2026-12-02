@@ -232,6 +232,8 @@ class EstimatorWindow(tk.Toplevel):
                     if event == "done":
                         self.info.set(f"Avtomatik analiz tamamlandı: {len(data['rows'])} ölçü namizədi. REVIEW.")
                         self.show_auto(data)
+                        if not data["rows"]:
+                            messagebox.showwarning("Avtomatik analiz", "Heç bir boru ölçüsü tapılmadı. Aşağıdakı diaqnostika məlumatını yoxlayın; boş cədvəl sıfır boru demək deyil.", parent=self)
                     else:
                         self.info.set("Avtomatik analiz xətası")
                         messagebox.showerror("Avtomatik analiz", data, parent=self)

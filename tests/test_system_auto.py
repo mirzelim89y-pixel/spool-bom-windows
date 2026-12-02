@@ -2,13 +2,29 @@ import tempfile
 import unittest
 from pathlib import Path
 import openpyxl
-from system_auto import ga_dimensions, tagged_rows, schedule_rows, frame_range, frame_pitch, estimate_pages, export_auto
+from system_auto import ga_dimensions, tagged_rows, schedule_rows, frame_range, frame_pitch, estimate_pages, export_auto, schedule_candidates
 
 class AutoTests(unittest.TestCase):
     def test_ga(self):
         self.assertEqual(ga_dimensions("GENERAL DATA\n120.5 m\nLength OA\n110 m\nLength between PP\n20 m\nBreadth\n8 m\nDepth"),
                          {"LOA":120.5,"LBP":110,"Breadth":20,"Depth":8})
         self.assertEqual(frame_pitch("Frame spacing: 700 mm",[],0,None)[0],.7)
+
+    def test_aligned_bilingual_ga(self):
+        text = ("Other label 160.50 m/m Length OA\n"
+                "Other label 150.00 u/m Length between PP\n"
+                "Other label 18.50 m/m Breadth\n"
+                "Other label 8.50 u/m Depth\n")
+        self.assertEqual(ga_dimensions(text),{"LOA":160.5,"LBP":150,"Breadth":18.5,"Depth":8.5})
+        self.assertIsNone(frame_pitch("Frame spacing 600 mm\nFrame spacing 700 mm",[],0,None)[0])
+
+    def test_faint_rotated_schedule_ocr(self):
+        text = ("Copper pipe\nsize and thickness as below\n| 12x1,5\n"
+                "Steel seamless pipe API 5L Grade B\n"
+                "Dimension and thickness ANSI-B36.10\n| 60,3x3,91\n| 60,3x5,54\n")
+        self.assertEqual(schedule_candidates(text),[((12,1.5),"Copper"),((60.3,3.91),"API 5L Grade B"),((60.3,5.54),"API 5L Grade B")])
+        self.assertEqual(tagged_rows("FW001-60,3x3, 91"),[("FW001",(60.3,3.91))])
+        self.assertEqual(schedule_candidates("Valve 60x3\nValve 80x4"),[])
 
     def test_labels(self):
         self.assertEqual(tagged_rows("FW001-60,3x3,91\nFW002-60.3x5.54"),

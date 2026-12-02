@@ -101,106 +101,83 @@ def ocr_words(image, exe, mode=11):
 
 
 def ga_dimensions(text, words=()):
+    """Prefer a value in the actual labelled row. Do not use a prior row's value."""
     patterns = {
         "LOA": r'\b(?:Length\s+OA|Length\s+overall|Overall\s+length|LOA)\b',
         "LBP": r'\b(?:Length\s+between\s+PP|Length\s+between\s+perpendiculars|LBP|LPP)\b',
         "Breadth": r'\b(?:Breadth|Beam)\b',
         "Depth": r'\b(?:Moulded\s+depth|Depth)\b',
     }
+    value_re = re.compile(r'(?<![\d.,])(\d{1,6}(?:[.,]\d{1,3})?)\s*(mm\b|[mu]\s*/\s*m\b|m\b)', re.I)
     found = {}
     lines = text.splitlines()
-    for name, pattern in patterns.items():
-        for i, line in enumerate(lines):
-            m = re.search(pattern, line, re.I)
+    for name,pattern in patterns.items():
+        for i,line in enumerate(lines):
+            m = re.search(pattern,line,re.I)
             if not m:
                 continue
-            # Numeric text on the same line or the preceding isolated value
-            # (typical bilingual General Data table).
-            after = line[m.end():]
-            before = line[:m.start()]
-            for candidate in (after, before, lines[i-1] if i else ""):
-                if re.search(r'\b(?:speed|power|draft|rails|passengers)\b', candidate, re.I):
+            options = []
+            for part,reverse in ((line[m.end():],False),(line[:m.start()],True)):
+                # Reject unrelated neighbouring dimension labels in the same part.
+                if any(re.search(p,part,re.I) for p in patterns.values()):
                     continue
-                value = re.search(r'(?<![\d.,])(\d{1,6}(?:[.,]\d{1,3})?)\s*(mm|m/m|m\b)', candidate, re.I)
-                if value:
-                    v = num(value[1]) / (1000 if value[2].lower() == "mm" else 1)
-                    limits = (10, 600) if name in ("LOA", "LBP") else (1, 100)
-                    if limits[0] <= v <= limits[1]:
-                        found[name] = v
-                        break
-            if name in found:
+                matches = list(value_re.finditer(part))
+                if matches:
+                    options.append(matches[-1] if reverse else matches[0])
+            if not options and i:
+                previous = lines[i-1].strip()
+                v = value_re.fullmatch(previous)
+                if v:
+                    options.append(v)
+            vals = []
+            for v in options:
+                amount = num(v[1]) / (1000 if v[2].lower()=="mm" else 1)
+                lo,hi = (10,600) if name in ("LOA","LBP") else (1,100)
+                if lo <= amount <= hi:
+                    vals.append(amount)
+            if len(set(vals)) == 1:
+                found[name] = vals[0]
                 break
-    # Use the aligned numeric cell if OCR split columns into different blocks.
-    for name, pattern in patterns.items():
+    # For OCR columns in independent blocks, use actual word-row alignment
+    # instead of the preceding OCR line (which may belong to a different row).
+    for name,pattern in patterns.items():
         if name in found:
             continue
-        for i, word in enumerate(words):
-            # English labels can be multiple words, in the same row.
-            t, x, y, w, h, c = word
-            near = sorted((z for z in words if abs((z[2]+z[4]/2)-(y+h/2)) < max(6, h*.6)
-                           and x-3 <= z[1] <= x+max(450, w*8)), key=lambda z:z[1])
-            if not re.match(pattern, " ".join(z[0] for z in near), re.I):
+        for t,x,y,w,h,c in words:
+            same = sorted((z for z in words if abs((z[2]+z[4]/2)-(y+h/2)) < max(6,h*.55)
+                           and x-3 <= z[1] <= x+max(450,w*8)),key=lambda z:z[1])
+            if not re.match(pattern," ".join(z[0] for z in same),re.I):
                 continue
-            candidates = []
+            candidates=[]
             for z in words:
-                if z[1]+z[3] > x or abs((z[2]+z[4]/2)-(y+h/2)) >= max(7,h*.65):
+                if z[1]+z[3]>x or abs((z[2]+z[4]/2)-(y+h/2))>=max(6,h*.55):
                     continue
-                m = re.fullmatch(r'(\d{1,6}(?:[.,]\d{1,3})?)(mm|m)?', z[0], re.I)
-                if m:
-                    v = num(m[1]) / (1000 if m[2] and m[2].lower()=="mm" else 1)
-                    lo, hi = (10,600) if name in ("LOA","LBP") else (1,100)
-                    if lo <= v <= hi:
-                        candidates.append((x-z[1], v))
+                v=re.fullmatch(r'(\d{1,6}(?:[.,]\d{1,3})?)(mm|m)?',z[0],re.I)
+                if v:
+                    amount=num(v[1])/(1000 if v[2] and v[2].lower()=="mm" else 1)
+                    lo,hi=(10,600) if name in ("LOA","LBP") else (1,100)
+                    if lo<=amount<=hi:
+                        candidates.append((x-z[1],amount))
             if candidates:
-                found[name] = min(candidates)[1]
+                found[name]=min(candidates)[1]
                 break
     if "LOA" in found and "LBP" in found and found["LBP"] > found["LOA"]:
         found.pop("LBP")
     return found
 
-
 def frame_pitch(text, words, image_width, length_m):
-    """Explicit spacing first; otherwise a rough GA axis/overall span fit."""
-    m = re.search(r'\b(?:frame\s+spacing|frame\s+pitch)\s*[:=]?\s*(\d{3,4})\s*mm\b', text, re.I)
-    if m and 200 <= int(m[1]) <= 2000:
-        return int(m[1])/1000, "GA explicit frame spacing"
-    if not length_m or not words or not image_width:
-        return None, ""
-    numeric = []
-    for t, x, y, w, h, c in words:
-        if re.fullmatch(r'-?\d{1,3}', t) and c >= 35:
-            v = int(t)
-            if -30 <= v <= 500 and v % 5 == 0 and h <= image_width*.015:
-                numeric.append((x+w/2, y+h/2, v, h))
-    if len(numeric) < 10:
-        return None, ""
-    best = []
-    # A frame axis is a long monotonically labelled horizontal row.
-    for anchor in numeric:
-        band = sorted((a for a in numeric if abs(a[1]-anchor[1]) <= max(8,anchor[3]*.85)), key=lambda a:a[0])
-        chain = []
-        for a in band:
-            if not chain:
-                chain.append(a)
-            elif 5 <= a[2]-chain[-1][2] <= 25 and a[0]-chain[-1][0] > image_width*.006:
-                chain.append(a)
-            elif len(chain) < 3:
-                chain = [a]
-        if len(chain) > len(best):
-            best = chain
-    if len(best) < 10 or best[-1][2]-best[0][2] < 50:
-        return None, ""
-    slopes = [(b[0]-a[0])/(b[2]-a[2]) for a,b in zip(best,best[1:])]
-    slope = statistics.median(slopes)
-    if slope <= 0 or sum(abs(s-slope) < slope*.25 for s in slopes) < len(slopes)*.75:
-        return None, ""
-    # GA frame axis spans the drawing. Approximate hull drawn width as 90% of
-    # sheet width; this is a declared envelope assumption, not a measured scale.
-    pitch = length_m*slope/(image_width*.90)
-    if not .25 <= pitch <= 1.5:
-        return None, ""
-    return pitch, f"GA frame labels {best[0][2]}–{best[-1][2]}; average pitch inferred with 90% sheet-width hull assumption"
-
+    """Only use an explicit uniform pitch; variable/missing spacing needs review."""
+    labels = list(re.finditer(r'\b(?:frame\s+spacing|frame\s+pitch)\b',text,re.I))
+    values = []
+    for label in labels:
+        m = re.match(r'\s*[:=]?\s*(\d{3,4})\s*mm\b',text[label.end():],re.I)
+        if m and 200 <= int(m[1]) <= 2000:
+            values.append(int(m[1])/1000)
+    if labels and len(values)==len(labels) and len(set(values))==1:
+        return values[0],"GA explicit frame spacing (verify uniformity)"
+    if len(set(values))>1:
+        return None,"GA has variable frame spacing; use actual frame positions"
+    return None,"GA frame spacing not reliably determined"
 
 def schedule_rows(text):
     material = "REVIEW"
@@ -221,6 +198,7 @@ def schedule_rows(text):
 
 def tagged_rows(text):
     rows = []
+    text = re.sub(r'(?<=\d)([.,])\s+(?=\d)',r'\1',text)
     for m in TAG_RE.finditer(text):
         size = pair(m[2], m[3])
         if size:
@@ -241,21 +219,93 @@ def frame_range(text):
     return (min(vals),max(vals)) if len(vals) >= 3 and max(vals)-min(vals)>=20 else None
 
 
-def table_text(image, exe):
-    # A common pipe schedule has a left/middle description column and a narrow
-    # quantity column. Preserve the original full OCR and add a contrast-enhanced
-    # crop only when a piping-description heading has been identified.
+def fraction_crop(image, box):
     w,h=image.size
-    crop=image.crop((int(w*.17),int(h*.15),int(w*.70),int(h*.68))).convert("L")
-    crop=crop.point(lambda x: 0 if x < 245 else 255)
-    # Remove horizontal rules; OCR of faint CAD stroke text improves.
-    pix=crop.load()
-    cw,ch=crop.size
-    for y in range(ch):
-        if sum(pix[x,y]==0 for x in range(0,cw,4)) > .70*((cw+3)//4):
-            crop.paste(255,(0,y,cw,y+1))
-    return ocr_words(crop,exe,6)[0]
+    return image.crop(tuple(int(v*s) for v,s in zip(box,(w,h,w,h))))
 
+
+def darken_thin(image, cutoff=254, remove_rules=False):
+    # CAD outline text can have a stroke width of 0.06 PDF points. At
+    # rasterisation it is very pale even though the original ink is black.
+    out=image.convert("L").point(lambda x: 0 if x < cutoff else 255)
+    if remove_rules:
+        pixels=out.load()
+        w,h=out.size
+        for y in range(h):
+            if sum(pixels[x,y]==0 for x in range(0,w,4)) > .60*((w+3)//4):
+                out.paste(255,(0,y,w,y+1))
+    return out
+
+
+def table_text(image, exe):
+    # Read the description column at full resolution, without table rules.
+    crop=fraction_crop(image,(.17,.15,.68,.72))
+    return ocr_words(darken_thin(crop,254,True),exe,6)[0]
+
+
+def is_schedule(text):
+    return bool(re.search(r'\bpiping\s+description\b|\bpipe\s+size\s+and\s+thickness\b',text,re.I)
+                or (re.search(r'\b(?:size|dimension)\s+and\s+thickness\b',text,re.I)
+                    and re.search(r'\b(?:copper\s+pipe|steel\s+seamless\s+pipe|carbon\s+steel|stainless|API\s*5L)\b',text,re.I)))
+
+
+def schedule_candidates(text):
+    if not is_schedule(text):
+        return []
+    rows = schedule_rows(text)
+    return rows if len(set(size for size,mat in rows)) >= 2 else []
+
+
+def read_pid_page(page, exe):
+    """Try both page orientations; use separate high-resolution schedule/diagram passes."""
+    native=page.get_text()
+    if re.search(r'FACE\s+to\s+FACE|EQUIPMENTS?\s+AND\s+FITTINGS\s+LIST|WORDS\s+ON\s+NAME\s+PLATE',native,re.I):
+        return [],""
+    direct=schedule_candidates(native)
+    if direct:
+        return direct,""
+    if tagged_rows(native):
+        return [],native
+    if not exe:
+        return [],native
+    image=image_for(page,8400)
+    candidates=[]
+    diagram=""
+    # A portrait table can be stored as a landscape PDF with rotated content.
+    for angle in (0,90,270,180):
+        oriented=image if angle==0 else image.rotate(angle,expand=True)
+        if oriented.height>oriented.width:
+            table=table_text(oriented,exe)
+            rows=schedule_candidates(table)
+            if rows:
+                return rows,""
+        # High-resolution sparse labels; skip typical drawing title block.
+        crop=fraction_crop(oriented,(.035,.035,.80,.76))
+        text,_=ocr_words(darken_thin(crop,250),exe,11)
+        rows=schedule_candidates(text)
+        if rows:
+            # Prefer structured rows if the table crop also recognises them.
+            detailed=schedule_candidates(table_text(oriented,exe))
+            return detailed or rows,""
+        tags=tagged_rows(text)
+        if len(tags)>len(candidates):
+            candidates=tags
+            diagram=text
+        if tags and angle==0:
+            break
+        if tags and len(tags)>=3:
+            break
+        # Landscape / portrait fallback also covers unusual title placement.
+        if angle==0 and not tags:
+            full,_=ocr_words(oriented,exe,11)
+            rows=schedule_candidates(full)
+            if rows:
+                detailed=schedule_candidates(table_text(oriented,exe))
+                return detailed or rows,""
+            if len(tagged_rows(full))>len(candidates):
+                diagram=full
+                candidates=tagged_rows(full)
+    return [],diagram or native
 
 def estimate_pages(dimensions, pitch, pitch_note, schedules, diagrams):
     """Generate a transparent scenario; missing / conflicting sizes stay unknown.
@@ -350,35 +400,39 @@ def analyze(ga_path,pid_path,progress=lambda msg:None):
         for i,page in enumerate(ga):
             progress(f"GA: {i+1}/{len(ga)}")
             text=page.get_text()
-            words=[]
-            image=None
-            if len(text.strip())<120:
-                if exe:
-                    image=image_for(page,5600)
-                    text,words=ocr_words(image,exe)
-                    # The data block is usually much smaller than the full GA.
-                    # If needed, read the common left-middle data region once.
-                    if not ga_dimensions(text,words) and i==0:
-                        w,h=image.size
-                        crop=image.crop((int(w*.045),int(h*.30),int(w*.48),int(h*.53)))
-                        extra,ew=ocr_words(crop,exe)
-                        dims.update({k:v for k,v in ga_dimensions(extra,ew).items() if k not in dims})
-                else:
-                    warnings.append(f"GA page {i+1}: OCR required")
-            for k,v in ga_dimensions(text,words).items():
+            page_dims=ga_dimensions(text)
+            if len(page_dims)<4 and exe:
+                try:
+                    image=image_for(page,10000)
+                    # The large drawing's general-data block needs a separate
+                    # OCR pass even when some dimensions were found already.
+                    region=fraction_crop(image,(.065,.32,.36,.47))
+                    block,words=ocr_words(region,exe,6)
+                    focused=ga_dimensions(block,words)
+                    if re.search(r'GENERAL\s+DATA|Length\s+OA|Length\s+between\s+PP',block,re.I):
+                        page_dims.update(focused)
+                    if len(page_dims)<4:
+                        full,words=ocr_words(image,exe,11)
+                        for k,v in ga_dimensions(full,words).items():
+                            page_dims.setdefault(k,v)
+                        text+="\n"+full
+                    if i==0:
+                        pitch_region=fraction_crop(image,(.04,.275,.96,.31))
+                        pitch_text,_=ocr_words(darken_thin(pitch_region,250),exe,11)
+                        text+="\n"+pitch_text
+                except (RuntimeError,subprocess.TimeoutExpired,ValueError) as exc:
+                    warnings.append(f"GA page {i+1}: OCR failed ({exc})")
+            elif len(page_dims)<4 and not exe:
+                warnings.append(f"GA page {i+1}: OCR required")
+            for k,v in page_dims.items():
                 if k in dims and abs(dims[k]-v)>max(.05,dims[k]*.01):
-                    warnings.append(f"GA {k}: conflicting values; verify")
+                    warnings.append(f"GA {k}: conflicting values; verify (kept first labelled value)")
                 else:
                     dims[k]=v
-            axes.append((text,words,image.width if image else 0))
-    pitch=None
-    pitch_note=""
-    for text,words,width in axes:
-        p,note=frame_pitch(text,words,width,dims.get("LOA") or dims.get("LBP"))
-        if p and (pitch is None or note.startswith("GA explicit")):
-            pitch,pitch_note=p,note
+            axes.append(text)
+    pitch,pitch_note=frame_pitch("\n".join(axes),[],0,None)
     if not pitch:
-        warnings.append("GA frame pitch not determined; no axial frame-span estimate")
+        warnings.append("GA frame pitch not determined; no axial frame-span estimate. "+pitch_note)
     if not dims.get("Breadth"):
         warnings.append("GA breadth not determined; local-run scenario unavailable")
     schedules=[]
@@ -386,39 +440,53 @@ def analyze(ga_path,pid_path,progress=lambda msg:None):
     with fitz.open(pid_path) as pid:
         for i,page in enumerate(pid):
             progress(f"P&ID: {i+1}/{len(pid)}")
-            text=page.get_text()
-            image=None
-            if len(text.strip())<120:
-                if not exe:
-                    warnings.append(f"P&ID page {i+1}: OCR required")
-                    continue
-                image=image_for(page,4800)
-                text,_=ocr_words(image,exe)
-                # Rotated outlined equipment / piping tables often have no
-                # horizontal English words. Try the upright orientation once.
-                if not re.search(r'\b(?:system|deck|pump|valve|piping|description|side|starboard)\b',text,re.I) and not tagged_rows(text):
-                    image=image.rotate(90,expand=True)
-                    text,_=ocr_words(image,exe)
-            if re.search(r'\bpiping\s+description\b|\bpipe\s+size\s+and\s+thickness\b',text,re.I):
-                if image is not None:
-                    enhanced=table_text(image,exe)
-                    text=enhanced if schedule_rows(enhanced) else text
-                schedules.extend((i+1,size,mat) for size,mat in schedule_rows(text))
-            elif not re.search(r'FACE\s+to\s+FACE|EQUIPMENTS?\s+AND\s+FITTINGS\s+LIST|WORDS\s+ON\s+NAME\s+PLATE',text,re.I):
-                diagrams.append((i+1,text))
+            try:
+                schedule,diagram=read_pid_page(page,exe)
+                if schedule:
+                    schedules.extend((i+1,size,mat) for size,mat in schedule)
+                elif diagram:
+                    diagrams.append((i+1,diagram))
+            except (RuntimeError,subprocess.TimeoutExpired,ValueError) as exc:
+                warnings.append(f"P&ID page {i+1}: OCR failed ({exc})")
+    if schedules:
+        # Verify OCR labels against the observed pipe schedule; never silently
+        # substitute a guessed OD/wall for an inconsistent scanned label.
+        allowed={size for _,size,_ in schedules}
+        rejected=[]
+        cleaned=[]
+        for page,text in diagrams:
+            accepted=[]
+            for tag,size in tagged_rows(text):
+                if size in allowed:
+                    accepted.append(f"{tag}-{size[0]:g}x{size[1]:g}")
+                else:
+                    rejected.append(f"{tag} {size[0]:g}x{size[1]:g} (p.{page})")
+            # Retain only location evidence, not the rejected size text.
+            location=[]
+            if re.search(r'\bPort\s+side\b',text,re.I):
+                location.append("Port side")
+            if re.search(r'\bStarboard\b',text,re.I):
+                location.append("Starboard")
+            location.extend(m.group(0) for m in re.finditer(r'(?<![\d-])\d{1,3}(?:\s*[-–]\s*\d{1,3})?\s*(?:wn\.\s*/\s*)?(?:fr\.?|frame)\b',text,re.I))
+            cleaned.append((page,"\n".join(location+accepted)))
+        diagrams=cleaned
+        if rejected:
+            warnings.append("OCR labels not matching the pipe schedule excluded ("+str(len(rejected))+"): "+", ".join(rejected[:20]))
+        warnings.append(f"Pipe schedule recognised: {len(allowed)} distinct OD/wall pairs.")
     rows,detail,conflicts=estimate_pages(dims,pitch,pitch_note,schedules,diagrams)
     if not exe:
-        warnings.append("Tesseract is unavailable. Install it for source-code runs or use the bundled MIRNEX EXE.")
+        warnings.append("Tesseract is unavailable. Use the bundled MIRNEX Windows EXE.")
     if not schedules:
         warnings.append("Pipe schedule not recognised; sizes/materials need verification")
     if conflicts:
         warnings.append("Conflicting OCR tags excluded: "+", ".join(conflicts))
     if not rows:
         warnings.append("No reliable pipe-size candidates found; review PDF orientation / quality")
+    elif not any(r["estimate"] is not None for r in rows):
+        warnings.append("Pipe sizes found, but lengths cannot be inferred. Blank lengths do not mean zero.")
     warnings.append("OCR is not verified. Quantities cover detected tags only; no claim of complete routing.")
     return dict(rows=rows,detail=detail,warnings=warnings,dimensions=dims,pitch=pitch,
                 pitch_note=pitch_note,ga=os.path.basename(ga_path),pid=os.path.basename(pid_path))
-
 
 def export_auto(path,result):
     wb=Workbook()
