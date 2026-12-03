@@ -27,6 +27,43 @@ class RegressionTests(unittest.TestCase):
         self.rows = [pipe(self.sp)]
         self.spools = {self.sp: meta()}
 
+    def test_shifted_header_and_network_copy_match_local_pdf(self):
+        import fitz
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "different-vessel.pdf"
+            with fitz.open() as doc:
+                for page_no, y in enumerate((50, 180), 1):
+                    page = doc.new_page(width=800, height=600)
+                    for x, offset, value in [
+                        (30, 0, f"SPOOL: SHIP-{page_no}"), (30, 20, "CLASS: II"),
+                        (30, 40, "BLOCK: FWD"), (360, 0, "No."), (410, 0, "SIZE"),
+                        (480, 0, "Description"), (670, 0, "Qty"), (730, 0, "Total"),
+                        (360, 22, "1"), (410, 22, "50 mm"), (480, 22, "PIPE DN50"),
+                        (670, 22, "2"), (730, 22, "980"), (360, 52, "NOTES")
+                    ]:
+                        page.insert_text((x, y + offset), value)
+                doc.save(path)
+            warnings = []
+            expected = core.parse_pdf(path, warnings)
+            self.assertEqual([r['length'] for r in expected[0]], [980, 980])
+            remote_warnings = []
+            with patch.object(core, "is_network_path", return_value=True):
+                actual = core.parse_pdf_parallel(path, remote_warnings, workers=1)
+            self.assertEqual(expected, actual)
+            self.assertEqual(warnings, remote_warnings)
+
+    def test_network_save_preserves_existing_output_after_failed_copy(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "existing.xlsx"
+            out.write_bytes(b"original")
+            with patch("safe_io.is_network_path", return_value=True), patch(
+                "safe_io.shutil.copyfile", side_effect=OSError("network unavailable")
+            ):
+                with self.assertRaises(OSError):
+                    save_workbook(openpyxl.Workbook(), out)
+            self.assertEqual(out.read_bytes(), b"original")
+            self.assertEqual(list(out.parent.iterdir()), [out])
+
     def test_duplicate_rejected_without_mutation(self):
         with self.assertRaisesRegex(ValueError, "Duplicate spool IDs"):
             core.merge_spool_results(self.rows, self.spools, [pipe(self.sp)], {self.sp: meta(src="rev2.pdf")})

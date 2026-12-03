@@ -29,6 +29,7 @@ ISLETMEK
   ON HOLD askarlanmasi ucun "pdftotext" (poppler) lazimdir; yoxdursa proqram
   xeberdarliq verir ve ON HOLD sutunu "UNKNOWN" olur (qalan hisseler isleyir).
 """
+import tempfile
 import argparse
 import collections
 import datetime
@@ -39,7 +40,7 @@ import subprocess
 import sys
 import traceback
 
-from safe_io import save_workbook
+from safe_io import save_workbook, is_network_path
 from fabrication_dia import read_pdf_fab
 
 if sys.stdout is None:
@@ -153,6 +154,30 @@ def hold_pages(pdf_path):
 # PDF OXUMA
 # ----------------------------------------------------------------------------
 
+def part_header(words):
+    """Locate one ordered Part List header, even when the table moves down the page."""
+    columns = collections.defaultdict(list)
+    for word in words:
+        columns[word['text'].casefold().rstrip('.')].append(word)
+    candidates = []
+    for number in columns['no']:
+        def right_on_row(word, left):
+            return word['x0'] > left['x0'] and abs(word['top'] - number['top']) < 5
+        for size in columns['size']:
+            if not right_on_row(size, number):
+                continue
+            for qty in columns['qtytotal'] + columns['qty']:
+                if not right_on_row(qty, size):
+                    continue
+                if qty['text'].casefold() == 'qty':
+                    totals = [w for w in columns['total'] if right_on_row(w, qty)]
+                    if not totals:
+                        continue
+                    qty = dict(qty, x1=min(w['x1'] for w in totals))
+                candidates.append((number, size, qty))
+    return candidates[0] if len(candidates) == 1 else None
+
+
 def parse_pdf(path, warnings, progress_callback=None, page_range=None):
     """PDF-i PyMuPDF (yoxdursa pdfplumber) ile oxuyur."""
     src = os.path.basename(path)
@@ -204,15 +229,6 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                 lines = cluster(ws, tol=3)
                 txt = '\n'.join(' '.join(w['text'] for w in sorted(line[1], key=lambda z: z['x0']))
                                   for line in lines)
-                # PyMuPDF QTY ve Total sozlerini ayri qaytara bilir;
-                # parser ucun bunlari bir basliq kimi birlesdiririk.
-                qty_words = [w for w in ws if w['text'] == 'QTY' and w['top'] < 80]
-                total_words = [w for w in ws if w['text'] == 'Total' and w['top'] < 80]
-                qt = []
-                for qw in qty_words:
-                    tw = min(total_words, key=lambda w: abs(w['top'] - qw['top']) + abs(w['x0'] - qw['x1'])) if total_words else None
-                    if tw and abs(tw['top'] - qw['top']) < 5:
-                        qt.append(dict(x0=qw['x0'], x1=tw['x1'], top=qw['top']))
             else:
                 # Bir defe sozleri cixaririq; extract_text() ikinci defe butun sehifeni
                 # emal etdiyinden onu cagirmiriq. Metni soz koordinatlarindan qururuq.
@@ -222,12 +238,10 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
                     ' '.join(w['text'] for w in sorted(line[1], key=lambda z: z['x0']))
                     for line in lines_for_text
                 )
-                qt = [w for w in ws if w['text'].startswith('QTYTotal')]
-
-            hdr = [w for w in ws if w['text'] == 'No' and w['top'] < 80]
+            header = part_header(ws)
             msp = re.search(r'SPOOL\s*:\s*(\S+)', txt)
-            if not (qt and hdr and msp):
-                if pi > 0 or msp or qt or hdr:
+            if not (header and msp):
+                if pi > 0 or msp or any(w['text'].lower() in ('no', 'qty', 'qtytotal') for w in ws):
                     warnings.append((src, pi + 1, 'Part List / SPOOL tapilmadi - sehife kecildi (yoxlayin)'))
                 if progress_callback:
                     progress_callback('PDF sehifeleri oxunur', pi + 1, total_pages)
@@ -250,19 +264,13 @@ def parse_pdf(path, warnings, progress_callback=None, page_range=None):
             meta['rev'] = g(r'\bREV(?:ISION)?\.?\s*:\s*([A-Za-z0-9][A-Za-z0-9._-]*)')
             if not meta['block'] or not meta['cls']:
                 warnings.append((src, pi + 1, f'{sp}: BLOCK / CLASS oxunmadi (REVIEW)'))
-            xn, q = hdr[0], qt[0]
+            xn, size_word, q = header
             ytop = q['top'] + 8
             nb = [w for w in ws if w['text'] == 'NOTES' and w['x0'] > xn['x0'] - 28 and w['top'] > ytop]
             ybot = min([w['top'] for w in nb]) if nb else ytop + 200
             region = [w for w in ws if xn['x0'] - 8 <= w['x0'] <= q['x1'] + 10 and ytop <= w['top'] < ybot]
             region = [w for w in region if not (re.fullmatch(r'[A-H]', w['text']) and w['x0'] > q['x1'] - 5)]
-            size_words = [w for w in ws if w['text'] == 'Size' and w['top'] < 80]
-            if not size_words:
-                warnings.append((src, pi + 1, f'{sp}: Size basligi tapilmadi - sehifeni yoxlayin'))
-                if progress_callback:
-                    progress_callback('PDF sehifeleri oxunur', pi + 1, total_pages)
-                continue
-            xsize = size_words[0]['x0']
+            xsize = size_word['x0']
             xqty = q['x0']
             nums = sorted([w for w in region if xn['x0'] - 6 <= w['x0'] <= xn['x1'] + 4
                            and re.fullmatch(r'\d+', w['text'])], key=lambda w: w['top'])
@@ -373,6 +381,19 @@ def _parse_chunk(path, start, end):
 
 def parse_pdf_parallel(path, warnings, progress_callback=None, workers=None, cancel=None):
     """parse_pdf ile eyni netice; boyuk PDF-leri bir nece prosessorda oxuyur."""
+    if is_network_path(path):
+        if cancel is not None and cancel.is_set():
+            raise Cancelled()
+        if progress_callback:
+            progress_callback('Şəbəkə PDF-i köçürülür', 0, 0)
+        with tempfile.TemporaryDirectory() as folder:
+            local = os.path.join(folder, os.path.basename(path))
+            shutil.copyfile(path, local)
+            return _parse_local(local, warnings, progress_callback, workers, cancel)
+    return _parse_local(path, warnings, progress_callback, workers, cancel)
+
+
+def _parse_local(path, warnings, progress_callback, workers, cancel):
     import concurrent.futures as cf
     total = count_pages(path)
     workers = max(1, min(workers or min(8, max(1, (os.cpu_count() or 2) - 1)), total or 1, 61))
@@ -489,7 +510,7 @@ def yn(v):
     return 'UNKNOWN' if v is None else ('Yes' if v else 'No')
 
 
-def build_excel(rows, spools, warnings, out, ship, sources):
+def build_excel(rows, spools, warnings, out, ship, sources, progress=None):
     wb = Workbook()
     # ---- Spool detail
     wd = wb.active
@@ -504,20 +525,32 @@ def build_excel(rows, spools, warnings, out, ship, sources):
         sysn = s['system'].split('/')[-1].strip() or s['system']
         det.append([r['spool'], r['page'], sysn, s['block'], 'Class ' + str(s['cls']), r['no'], r['type'],
                     r['desc'], r['dn'], r['qty'], r['length'], yn(s['hold']), yn(s['tbc']), r['src'], r['raw']])
+    detail_styles = {}
+    center = Alignment(horizontal='center', vertical='center')
     for i, row in enumerate(det, 2):
+        if progress and i % 256 == 2:
+            progress("Material sətirləri", i - 2, len(det))
         for j, v in enumerate(row, 1):
             c = wd.cell(row=i, column=j, value=v)
-            c.font, c.border = F, BD
-            c.alignment = LFT if j in (8, 15) else Alignment(horizontal='center', vertical='center')
-            if row[6] == 'OTHER':
-                c.fill = FILL_BAD
-            elif row[11] == 'Yes' and j >= 12:
-                c.fill = FILL_HOLD
+            left = j in (8, 15)
+            shade = 'review' if row[6] == 'OTHER' else 'hold' if row[11] == 'Yes' and j >= 12 else ''
+            key = (left, shade)
+            if key not in detail_styles:
+                c.font, c.border = F, BD
+                c.alignment = LFT if left else center
+                if shade:
+                    c.fill = FILL_BAD if shade == 'review' else FILL_HOLD
+                # Workbook-local style arrays are shared only after all attributes are set.
+                detail_styles[key] = c._style
+            else:
+                c._style = detail_styles[key]
     ND = len(det) + 1
     wd.freeze_panes = 'A2'
     wd.auto_filter.ref = f'A1:O{ND}'
     D = lambda col: f"'Spool detail'!${col}$2:${col}${ND}"
 
+    if progress:
+        progress("BOM və yoxlama cədvəlləri", len(det), len(det))
     # ---- BOM
     wsb = wb.create_sheet('BOM', 0)
     wsb['A1'] = f'{ship} - MATERIAL ORDER LIST (BOM)'
@@ -659,6 +692,8 @@ def build_excel(rows, spools, warnings, out, ship, sources):
         for j, v in enumerate(w, 1):
             c = ww.cell(row=i, column=j, value=v)
             c.font, c.border, c.alignment = F, BD, LFT
+    if progress:
+        progress("Excel faylı saxlanılır", 0, 0)
     save_workbook(wb, out)
 
 

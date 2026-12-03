@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """MIRNEX - Windows mühəndislik və material analizi proqramı."""
+import multiprocessing
+
+if __name__ == "__main__":
+    multiprocessing.freeze_support()
+
 import csv
 import json
-import multiprocessing
 import os
 import queue
 import subprocess
@@ -31,7 +35,7 @@ except SystemExit as e:
 import spool_register as reg
 
 APP_NAME = "MIRNEX"
-VERSION = "2.3-beta"
+VERSION = "2.4-beta"
 APP_AUTHOR = "Mirzəliyev Mirzəli"
 SPECIAL_THANKS = "Elşad Əsədov"
 
@@ -577,11 +581,13 @@ class App(ctk.CTk):
     def _worker(self, pdfs, out, ship, workers):
         try:
             warnings, rows, spools = [], [], {}
+            started = time.perf_counter()
             n = len(pdfs)
             for idx, p in enumerate(pdfs):
                 def cb(phase, cur, tot, idx=idx, p=p):
                     frac = (idx + (cur / tot if tot else 0)) / n
-                    self.q.put(("progress", frac * 0.9, f"{os.path.basename(p)}: səhifə {cur}/{tot}"))
+                    label = f"səhifə {cur}/{tot}" if tot else phase
+                    self.q.put(("progress", frac * 0.9, f"{os.path.basename(p)}: {label}"))
                 r, s = core.parse_pdf_parallel(p, warnings, progress_callback=cb, workers=workers,
                                                cancel=self.cancel)
                 if self.cancel.is_set():
@@ -590,13 +596,21 @@ class App(ctk.CTk):
             if not rows:
                 raise ValueError("Part List tapılmadı - PDF formatını yoxlayın.")
             self.q.put(("progress", 0.93, "Excel faylı yaradılır..."))
+            read_seconds = time.perf_counter() - started
+            def excel_progress(stage, current, total):
+                if self.cancel.is_set():
+                    raise core.Cancelled()
+                count = f" {current}/{total}" if total else ""
+                fraction = 0.93 + 0.05 * (current / total if total else 1)
+                self.q.put(("progress", fraction, f"{stage}{count} · PDF oxunuşu {read_seconds:.1f} san"))
             try:
-                core.build_excel(rows, spools, warnings, out, ship, [os.path.basename(p) for p in pdfs])
+                core.build_excel(rows, spools, warnings, out, ship, [os.path.basename(p) for p in pdfs], excel_progress)
             except PermissionError:
                 raise PermissionError(f"Fayl yazıla bilmir (Excel-də açıqdır?): {out}")
+            excel_seconds = time.perf_counter() - started - read_seconds
             bom, sl = core.summarize(rows, spools)
             pipe = sum(r["length"] or 0 for r in rows if r["type"] == "PIPE")
-            self.q.put(("done", out, rows, spools, warnings, bom, sl, pipe))
+            self.q.put(("done", out, rows, spools, warnings, bom, sl, pipe, read_seconds, excel_seconds))
         except core.Cancelled:
             self.q.put(("cancel",))
         except Exception as e:
@@ -749,7 +763,7 @@ class App(ctk.CTk):
         if self.t0:
             self.elapsed.configure(text=f"⏱ {time.time() - self.t0:0.1f} san")
 
-    def _finish(self, out, rows, spools, warnings, bom, sl, pipe):
+    def _finish(self, out, rows, spools, warnings, bom, sl, pipe, read_seconds, excel_seconds):
         self._end()
         self.progress.set(1)
         self.last_output = out
@@ -773,7 +787,7 @@ class App(ctk.CTk):
         self.nav["xeb"].configure(text=f"⚠  Xəbərdarlıqlar ({len(self.warns)})" if self.warns else "⚠  Xəbərdarlıqlar")
         for b in (self.open_btn, self.folder_btn):
             b.configure(state="normal")
-        self.status.configure(text=f"Hazırdır: {os.path.basename(out)}  •  Cut List uyğunsuz: {len(bad)}")
+        self.status.configure(text=f"Hazırdır: {os.path.basename(out)}  •  PDF {read_seconds:.1f} san · Excel {excel_seconds:.1f} san  •  Cut List uyğunsuz: {len(bad)}")
         self.show("netice")
         if self.autoopen.get():
             open_path(out)
@@ -794,5 +808,4 @@ class App(ctk.CTk):
 
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()
     App().mainloop()
