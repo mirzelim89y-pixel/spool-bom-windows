@@ -1,4 +1,4 @@
-# MIRNEX (Windows) v2.2-dev
+# MIRNEX (Windows) v2.3-beta
 
 **Proqramın yaradıcısı və müəllifi:** Mirzəliyev Mirzəli  
 **Xüsusi təşəkkürlər:** Elşad Əsədov
@@ -43,9 +43,6 @@ Düzəliş (v2.1): Part List-də bəzi sətirlərdə təsvir ölçü sütununa �
 - Excel əvvəl müvəqqəti fayla yazılır; uğurlu yazılışdan sonra hədəf faylı əvəz edir.
 - Test: `python -m unittest discover -s tests -v`. Real sketch və reyestr şablonları ilə müqayisə, eləcə də Windows interfeys testi buraxılışdan əvvəl tələb olunur.
 
-## Experimental System Estimator (GA + P&ID)
-This is an assisted preliminary pipe takeoff, not automatic routing or fabrication sizing. Open System Estimator in the sidebar. Select a local GA PDF and a P&ID PDF. On the same GA view, enter a confirmed real-world dimension in mm and click its two endpoints; then click estimated route bends. Specify a unique segment ID, deck/view, material, OD x wall thickness from the P&ID, and any independently estimated vertical length (mm). Select the relevant P&ID page before adding the segment. Split routes at diameter/material changes; count each physical segment once. Calibrate each separate GA view even on the same page. The summary groups by material, OD and wall; Excel includes only measured routes and a source audit sheet. Selectable PDF text can suggest size pairs; outlined/scanned text requires manual confirmation. Do not interpret missing routes as zero required material. Pipe-routing and OCR automation are not implemented. No uploaded ship documents are included.
-
 ## Universal reyestr + Fabrication Dia Inch
 - Yeni reyestr əvvəlki 47 sütunu saxlayır. Mövcud Excel-də başlıqlar sıra, sətir, hərf registri və tanınmış alias-lar üzrə xəritələnir; məlum olmayan/istehsal sütunlarına toxunulmur. Fab Dia və Remarks yoxdursa əlavə edilir.
 - `Fab Dia INCH`: açıq `FAB DIA INCH: 12` və ya `SHOP WELD SUMMARY: 2 x DN100; 1 x 2"` kimi PDF məlumatına üstünlük verilir. DN nominal NPS ölçüsünə çevrilir (OD/25.4 deyil).
@@ -53,17 +50,5 @@ This is an assisted preliminary pipe takeoff, not automatic routing or fabricati
 - Material boru təsvirində aşkar olunan markalara əsasən yazılır. Naməlum material və örtük qiymətləri uydurulmur. PDF Rev varsa istifadə olunur, yoxdursa interfeysdə seçilən Rev qalır.
 - Mövcud spool parser dəstəklədiyi PDF layout-ları ilə məhdudlaşır; faktiki spool sketch və reyestr şablonları ilə yoxlama tələb olunur.
 
-## System Estimator — avtomatik ilkin ssenari
-1. GA və P&ID PDF-i seçin, **AVTOMATİK ANALİZ ET** düyməsini basın. OCR lokal işləyir, PDF-lər göndərilmir. Hazır Windows build-ə Tesseract və English modeli əlavə olunur. Python mənbə versiyasında Tesseract ayrıca quraşdırılmalıdır.
-2. GA-dan LOA/LBP/en/dərinlik, P&ID-dən OD × qalınlıq namizədləri, material və xətt tag-ları oxunur. Vektor/skan yazılar OCR edilir; OCR namizədləri təsdiqlənməlidir.
-3. Frame məlumatı olduqda əsas bort xətti üçün ox boyu ssenari hesablanır. Digər təkrarsız tag-lar üçün **yalnız büdcə həssaslığı ssenarisi**: bir lokal xətt = B/2 (B/4–B). Bu fərziyyə faktiki marşrut deyil; uzununa/şaquli keçidlər, tag olmayan xətlər və OCR səhvləri tam əhatə edilmir. Ölçü və marşrut dəlili yoxdursa uzunluq boş qalır, sıfır sayılmır. Frame pitch yalnız aydın və uyğun açıq məlumatdan alınır; dəyişkən və ya bilinməyən frame spacing üçün ox boyu uzunluq boş qalır. Nəticə satınalma/istehsal miqdarı kimi istifadə edilməməlidir.
-4. **Avtomatik Excel saxla** — ssenari, mənbə və fərziyyə vərəqləri. Əl ilə ölçmə əvvəlki kimi ayrıdır.
-
-## Windows beta download
-Successful builds on the `mirnex/system-estimator` development branch are automatically published as versioned pre-releases in [GitHub Releases](https://github.com/mirzelim89y-pixel/spool-bom-windows/releases). Download **MIRNEX-Windows.zip**, extract the complete MIRNEX folder, then run MIRNEX.exe. The ZIP contains the compiled application and local OCR engine; source-code ZIPs are not the Windows application. Releases remain separate from the stable main branch and are explicitly labelled beta. Review the engineering limitations before using results.
-
-### OCR reliability update
-High-resolution separate GA data-block reading, high-contrast thin-line CAD text, portrait/rotated table recognition, and validation of scanned tag dimensions against recognised schedule pairs. The program does not replace conflicting scanned sizes with guessed sizes. Schedule sizes are shown even when no length can be inferred. Empty results are explicitly reported, not treated as zero quantity. Local-run estimates remain declared planning scenarios, not measured routes.
-
-### Line-label reread
-Detected upright CAD label regions are re-rendered individually at high resolution and read in batches with a restricted OCR alphabet. A complete reread with the same tag-prefix families replaces the first-pass label; otherwise the original observation is retained. Schedule validation still excludes inconsistent sizes. This improves faint-digit recognition without assuming a particular vessel or system. It does not certify tag completeness or physical routing.
+## Windows proqramını endirmək
+[GitHub Releases](https://github.com/mirzelim89y-pixel/spool-bom-windows/releases) səhifəsindən MIRNEX-Windows.zip faylını endirin. ZIP-i tam çıxarın və MIRNEX.exe faylını açın.

@@ -31,7 +31,7 @@ except SystemExit as e:
 import spool_register as reg
 
 APP_NAME = "MIRNEX"
-VERSION = "2.2-dev"
+VERSION = "2.3-beta"
 APP_AUTHOR = "Mirzəliyev Mirzəli"
 SPECIAL_THANKS = "Elşad Əsədov"
 
@@ -218,9 +218,6 @@ class App(ctk.CTk):
                               font=ctk.CTkFont("Segoe UI", 14), command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=12, pady=2)
             self.nav[key] = b
-        ctk.CTkButton(side, text="System Estimator", anchor="w", height=40,
-                      fg_color="transparent", text_color=TEXT, hover_color=CARD2,
-                      command=self._open_system_estimator).pack(fill="x", padx=12, pady=2)
         about = ctk.CTkButton(side, text="ⓘ  Proqram haqqında", anchor="w", height=40, corner_radius=8,
                               fg_color="transparent", text_color=TEXT, hover_color=CARD2,
                               font=ctk.CTkFont("Segoe UI", 14), command=lambda: self.show("about"))
@@ -263,10 +260,6 @@ class App(ctk.CTk):
                          font=ctk.CTkFont("Segoe UI", 13)).pack(anchor="w", padx=24, pady=(14, 2))
             ctk.CTkLabel(credit, text=person, text_color=TEXT,
                          font=ctk.CTkFont("Segoe UI", 22, "bold")).pack(anchor="w", padx=24, pady=(0, 16))
-
-    def _open_system_estimator(self):
-        from system_estimator import open_estimator
-        open_estimator(self)
 
     def show(self, name):
         for k, f in self.pages.items():
