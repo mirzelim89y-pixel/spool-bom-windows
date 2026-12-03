@@ -1,4 +1,4 @@
-# MIRNEX (Windows) v2.4-beta
+# MIRNEX (Windows) v2.5-beta
 
 **Proqramın yaradıcısı və müəllifi:** Mirzəliyev Mirzəli  
 **Xüsusi təşəkkürlər:** Elşad Əsədov

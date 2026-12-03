@@ -7,7 +7,7 @@ from unittest.mock import patch
 import openpyxl
 import spool_bom as core
 import spool_register as reg
-from safe_io import save_workbook
+from safe_io import default_bom_path, save_workbook
 
 
 def meta(page=1, src="drawing.pdf", cuts=None):
@@ -51,6 +51,31 @@ class RegressionTests(unittest.TestCase):
                 actual = core.parse_pdf_parallel(path, remote_warnings, workers=1)
             self.assertEqual(expected, actual)
             self.assertEqual(warnings, remote_warnings)
+
+    def test_automatic_output_uses_local_folder_for_network_drawings(self):
+        with tempfile.TemporaryDirectory() as folder:
+            pdf = Path(folder) / "A" / "test.pdf"
+            with patch("safe_io.is_network_path", return_value=False):
+                self.assertEqual(Path(default_bom_path(pdf)), pdf.with_name("test_BOM_mm.xlsx"))
+            with patch.dict("os.environ", {"LOCALAPPDATA": folder}), patch("safe_io.is_network_path", return_value=True):
+                local = Path(default_bom_path(pdf))
+                self.assertTrue(local.is_relative_to(Path(folder) / "MIRNEX" / "Reports"))
+                self.assertEqual(local.name, "test_BOM_mm.xlsx")
+                self.assertNotEqual(local, Path(default_bom_path(Path(folder) / "B" / pdf.name)))
+
+    def test_network_save_reports_transfer_and_produces_readable_excel(self):
+        with tempfile.TemporaryDirectory() as folder:
+            out = Path(folder) / "result.xlsx"
+            notes = []
+            wb = openpyxl.Workbook()
+            wb.active["A1"] = "MIRNEX"
+            with patch("safe_io.is_network_path", return_value=True):
+                save_workbook(wb, out, notes.append)
+            self.assertEqual(len(notes), 3)
+            self.assertIn("şəbəkə", notes[1])
+            loaded = openpyxl.load_workbook(out)
+            self.assertEqual(loaded.active["A1"].value, "MIRNEX")
+            loaded.close()
 
     def test_network_save_preserves_existing_output_after_failed_copy(self):
         with tempfile.TemporaryDirectory() as folder:

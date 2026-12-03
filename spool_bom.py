@@ -692,9 +692,7 @@ def build_excel(rows, spools, warnings, out, ship, sources, progress=None):
         for j, v in enumerate(w, 1):
             c = ww.cell(row=i, column=j, value=v)
             c.font, c.border, c.alignment = F, BD, LFT
-    if progress:
-        progress("Excel faylı saxlanılır", 0, 0)
-    save_workbook(wb, out)
+    save_workbook(wb, out, notify=(lambda stage: progress(stage, 0, 0)) if progress else None)
 
 
 # ----------------------------------------------------------------------------

@@ -32,10 +32,11 @@ except SystemExit as e:
     messagebox.showerror("Kitabxana yoxdur", str(e))
     raise
 
+from safe_io import default_bom_path
 import spool_register as reg
 
 APP_NAME = "MIRNEX"
-VERSION = "2.4-beta"
+VERSION = "2.5-beta"
 APP_AUTHOR = "Mirzəliyev Mirzəli"
 SPECIAL_THANKS = "Elşad Əsədov"
 
@@ -384,7 +385,7 @@ class App(ctk.CTk):
         if hasattr(self, "status") and not self.running:
             self.status.configure(text=f"{len(self.pdfs)} PDF seçildi" if self.pdfs else "PDF seçilməyib")
         if self.pdfs and getattr(self, "out_auto", True) and hasattr(self, "out"):
-            self.out.set(os.path.splitext(self.pdfs[0][0])[0] + "_BOM_mm.xlsx")
+            self.out.set(default_bom_path(self.pdfs[0][0]))
 
     def _add(self, files):
         known = {p for p, _ in self.pdfs}
@@ -551,6 +552,12 @@ class App(ctk.CTk):
         if not out.lower().endswith(".xlsx"):
             messagebox.showwarning(APP_NAME, "Çıxış faylı .xlsx olmalıdır.")
             return
+        if self.out_auto and os.path.normcase(os.path.abspath(out)) == os.path.normcase(default_bom_path(paths[0])):
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
+            except OSError as exc:
+                messagebox.showerror(APP_NAME, f"Excel qovluğu açıla bilmir: {exc}")
+                return
         self.cfg.update(ship=self.ship.get(), parallel=self.par.get(), workers=self.workers.get(),
                         autoopen=self.autoopen.get())
         save_settings(self.cfg)

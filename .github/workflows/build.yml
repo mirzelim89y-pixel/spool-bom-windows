@@ -62,8 +62,8 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tag="v2.4-beta.${GITHUB_RUN_NUMBER}"
-          title="MIRNEX v2.4 Beta ${GITHUB_RUN_NUMBER}"
+          tag="v2.5-beta.${GITHUB_RUN_NUMBER}"
+          title="MIRNEX v2.5 Beta ${GITHUB_RUN_NUMBER}"
           cat > release-notes.md <<'EOF'
           **Windows beta / Sınaq versiyası**
 
